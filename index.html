@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d1320">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Oche caméra (proto)</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+
+<section id="home" class="screen">
+  <h1>Oche caméra</h1>
+  <p class="sub">Prototype : le téléphone regarde la cible et compte à ta place.</p>
+  <ol class="how">
+    <li>Pose le téléphone sur un pied, à 50 à 100 cm de la cible, <b>de biais</b> (30 à 50°, sur le côté ou en dessous). De face, ça marche moins bien.</li>
+    <li>Toute la cible doit être dans l'image, avec un peu de marge. Bonne lumière, sans reflet.</li>
+    <li>Cible <b>vide</b> pour la calibration. Ensuite, on ne touche plus au téléphone.</li>
+  </ol>
+  <button id="start" class="primary">Ouvrir la caméra</button>
+  <button id="toStats">Résultats du test</button>
+  <p id="homeErr" class="err" role="alert"></p>
+  <p class="foot">Les images restent sur ton téléphone. Rien n'est envoyé.</p>
+</section>
+
+<section id="calib" class="screen full" hidden>
+  <div id="calWrap"><canvas id="calCanvas"></canvas><canvas id="loupe" width="150" height="150" hidden></canvas></div>
+  <div class="panel">
+    <p id="calMsg" aria-live="polite"></p>
+    <div class="row" id="calRow1"><button id="calBack">Retour</button><button id="calShot" class="primary">Figer l'image</button></div>
+    <div class="row" id="calRow2" hidden><button id="calRedo">Refaire</button><button id="calOk" class="primary" disabled>C'est aligné</button></div>
+  </div>
+</section>
+
+<section id="play" class="screen full" hidden>
+  <header><button id="quit" aria-label="Quitter">‹</button><span id="status" aria-live="polite"></span><button id="voice" aria-pressed="true">Voix</button></header>
+  <div id="viewWrap"><canvas id="view"></canvas></div>
+  <div class="panel">
+    <div id="slots"></div>
+    <div id="total"></div>
+    <div class="row"><button id="add">+ Fléchette</button><button id="next" class="primary">Volée suivante</button></div>
+    <div class="row small"><label><input type="checkbox" id="test" checked> Mode test (j'enregistre et je vérifie)</label><button id="recal">Recalibrer</button></div>
+  </div>
+</section>
+
+<section id="stats" class="screen" hidden>
+  <header><button id="statsBack" aria-label="Retour">‹</button><span>Résultats du test</span></header>
+  <div id="statsBody"></div>
+  <button id="export" class="primary">Envoyer les images et résultats (zip)</button>
+  <button id="replay">Rejouer avec le moteur actuel</button>
+  <button id="wipe" class="danger">Tout effacer</button>
+  <p id="statsMsg" aria-live="polite"></p>
+</section>
+
+<dialog id="fix">
+  <h2 id="fixTitle"></h2>
+  <div id="fixNear" class="chips"></div>
+  <svg id="fixBoard" viewBox="-190 -190 380 380" role="img" aria-label="Touche la bonne zone"></svg>
+  <div class="row"><button id="fixOut">Hors cible</button><button id="fixDel" class="danger">Pas de fléchette</button></div>
+  <button id="fixClose">Fermer</button>
+</dialog>
+<script type="module" src="app.js?v=1"></script>
+</body>
+</html>

@@ -1,1 +1,27 @@
-# oche-camera
+# Oche caméra (prototype)
+
+Le téléphone filme la cible et compte les fléchettes. Prototype jetable, séparé d'[Oche](https://github.com/Iveusse/oche).
+
+Page : https://iveusse.github.io/oche-camera/ (rien à compiler, aucune dépendance, les images restent sur le téléphone)
+
+## Utilisation
+
+1. Téléphone sur pied, à 50 à 100 cm, **de biais** (30 à 50°), toute la cible visible.
+2. Cible vide : figer l'image, placer les 4 repères, vérifier que les traits suivent les fils.
+3. Lancer. En mode test : corriger ce qui est faux, puis valider. « Résultats du test » donne le taux et exporte un zip.
+
+## Comment ça marche
+
+`engine.js` : calibration collée aux fils, comparaison avant/après (recalage, lumière, ombres), recherche de l'axe et du bout de la pointe, conversion en millimètres. `board.js` : géométrie. `app.js` : page. `store.js` : enregistrement local et zip.
+
+## Mesures (images de SYNTHÈSE uniquement, pas une vraie cible)
+
+| Cas | Fléchettes | Justes |
+|---|---|---|
+| De biais, 4K | 600 | 92,7 % |
+| De biais, 1080p | 300 | 89,0 % |
+| De face | 180 | 62,2 % |
+
+Quand le moteur affiche « sûr » (83 % des lectures, de biais en 4K), il a raison dans 97,6 % des cas. Ces mesures supposent que la longueur de la pointe est déjà connue ; dans la page, elle s'apprend pendant les premières volées.
+
+Refaire les mesures (Python, OpenCV) : `python3 sim/render.py /tmp/jeu 200 777 && node sim/bench.mjs /tmp/jeu`. Tests : `npm test`.
