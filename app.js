@@ -21,27 +21,28 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !$
 $('start').onclick = async () => {
   $('homeErr').textContent = ''; try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* pas de voix */ }
   try { await openCamera(); awake(); startCalib(); } catch (e) {
-    $('homeErr').textContent = e.name === 'NotAllowedError' ? "Accès à la caméra refusé. Dans Safari : bouton à gauche de l'adresse, Réglages du site web, Caméra, Autoriser."
+    $('homeErr').textContent = e.name === 'NotAllowedError' ? "Accès à la caméra refusé. Sur iPhone : Réglages, puis Chrome (ou Safari), et autorise l'appareil photo. Recharge ensuite la page."
       : e.name === 'NotFoundError' || e.message === 'nocam' ? 'Aucune caméra trouvée sur cet appareil.' : `La caméra ne s'ouvre pas (${e.name}). Ferme les autres applis qui l'utilisent et réessaie.`;
   }
 };
 
 // ---------- calibration ----------
-const C = { shot: null, taps: [], res: null, live: 0, drag: -1 }; const cc = $('calCanvas'); const cx = cc.getContext('2d');
+const C = { shot: null, taps: [], res: null, live: 0, zoom: null }; const cc = $('calCanvas'); const cx = cc.getContext('2d');
 function startCalib() {
-  G.on = false; show('calib'); C.shot = null; C.taps = []; C.res = null; $('calRow1').hidden = false; $('calRow2').hidden = true;
+  G.on = false; show('calib'); C.shot = null; C.taps = []; C.res = null; C.zoom = null; row(1);
   $('calMsg').textContent = 'Cadre la cible vide, en entier et de biais, puis fige l\'image.'; cancelAnimationFrame(C.live);
   const loop = () => { if (C.shot || $('calib').hidden) return; if (video.videoWidth) { cc.width = Math.min(1280, video.videoWidth); cc.height = Math.round((cc.width * video.videoHeight) / video.videoWidth); cx.drawImage(video, 0, 0, cc.width, cc.height); } C.live = requestAnimationFrame(loop); }; loop();
 }
 $('calBack').onclick = () => show('home'); $('recal').onclick = startCalib; $('calRedo').onclick = startCalib;
 $('calShot').onclick = () => {
   const s = document.createElement('canvas'); s.width = video.videoWidth; s.height = video.videoHeight; s.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0); C.shot = s;
-  $('calRow1').hidden = true; $('calRow2').hidden = false; $('calOk').disabled = true;
+  row(2); $('calOk').disabled = true;
   const old = ls.get('taps', null); // même installation que la dernière fois ? on tente directement
   if (old && old.w === s.width && old.h === s.height) { C.taps = old.taps; if (snap() && C.res.rms < 0.7) { drawCal(); return; } C.taps = []; C.res = null; }
   askTap(); drawCal();
 };
-const askTap = () => { $('calMsg').textContent = `Repère ${C.taps.length + 1} sur 4 : bord extérieur du double, ${MARKS[C.taps.length].name}. Garde le doigt appuyé pour viser à la loupe.`; };
+const row = (n) => { for (const i of [1, 2, 3]) $('calRow' + i).hidden = i !== n; };
+const askTap = () => { $('calMsg').textContent = `Repère ${C.taps.length + 1} sur 4 : bord extérieur du double, ${MARKS[C.taps.length].name}. Touche à peu près l'endroit, je zoome.`; };
 // zone utile : la cible, plus la place pour les fléchettes qui dépassent
 function cropFor(taps, W, H) {
   const xs = taps.map((t) => t[0]); const ys = taps.map((t) => t[1]); const x0 = Math.min(...xs); const x1 = Math.max(...xs); const y0 = Math.min(...ys); const y1 = Math.max(...ys);
@@ -53,34 +54,46 @@ function snap() {
   const im = q.getImageData(0, 0, c.ow, c.oh); const cam = { cx: (s.width / 2 - c.x) * c.k, cy: (s.height / 2 - c.y) * c.k, s: (Math.max(s.width, s.height) / 2) * c.k };
   const r = calibrate({ w: c.ow, h: c.oh, data: im.data }, C.taps.map(([x, y]) => [(x - c.x) * c.k, (y - c.y) * c.k]), MARKS.map((m) => m.at), cam);
   C.res = r && r.rms < 1.6 ? { ...r, crop: c } : null; $('calOk').disabled = !C.res;
-  if (!C.res) { $('calMsg').textContent = "Je n'arrive pas à suivre les fils. Déplace les 4 repères plus précisément, ou refais la photo avec plus de lumière."; return false; }
+  if (!C.res) { $('calMsg').textContent = "Je n'arrive pas à suivre les fils. Touche un repère pour le corriger (vérifie les numéros autour), ou refais la photo avec plus de lumière."; return false; }
   const N = r.cal.pose.N; const t = r.cal.pose.t; const ang = (Math.acos(Math.min(1, Math.abs((N[0] * t[0] + N[1] * t[1] + N[2] * t[2]) / (Math.hypot(...t) * Math.hypot(...N))))) * 180) / Math.PI; C.res.angle = ang;
   const [a, b] = [project(r.cal, -170, 0), project(r.cal, 170, 0)]; const px = Math.hypot(a[0] - b[0], a[1] - b[1]) / c.k; const tips = [];
   if (ang < 22) tips.push('tu es trop de face, décale-toi'); if (ang > 58) tips.push('angle trop rasant'); if (px < 520) tips.push('rapproche le téléphone');
-  $('calMsg').textContent = `Les traits suivent les fils ? Précision ${r.rms.toFixed(1).replace('.', ',')} mm, angle ${Math.round(ang)}°${tips.length ? `. Conseil : ${tips.join(', ')}.` : ', parfait.'} Tu peux déplacer un repère.`; return true;
+  $('calMsg').textContent = `Les traits suivent les fils ? Précision ${r.rms.toFixed(1).replace('.', ',')} mm, angle ${Math.round(ang)}°${tips.length ? `. Conseil : ${tips.join(', ')}.` : ', parfait.'} Touche un repère pour le corriger.`; return true;
 }
 function wires(g, cal, map, color, lw) {
   g.strokeStyle = color; g.lineWidth = lw; const line = (pts) => { g.beginPath(); pts.forEach((p, i) => { const [x, y] = map(project(cal, ...p)); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); };
   for (const r of Object.values(R)) line(Array.from({ length: 73 }, (_, i) => polar(r, i * 5))); for (let i = 0; i < 20; i++) line([polar(R.outerBull, i * 18 + 9), polar(R.doubleOut, i * 18 + 9)]);
 }
 function drawCal() {
-  const s = C.shot; if (!s) return; cc.width = Math.min(1600, s.width); cc.height = Math.round((cc.width * s.height) / s.width); const k = cc.width / s.width; cx.drawImage(s, 0, 0, cc.width, cc.height);
+  const s = C.shot; if (!s) return; if (C.zoom) { drawZoom(); return; }
+  cc.width = Math.min(1600, s.width); cc.height = Math.round((cc.width * s.height) / s.width); const k = cc.width / s.width; cx.drawImage(s, 0, 0, cc.width, cc.height);
   if (C.res) { const c = C.res.crop; wires(cx, C.res.cal, ([x, y]) => [(x / c.k + c.x) * k, (y / c.k + c.y) * k], '#c8f031', 2); }
-  C.taps.forEach(([x, y], i) => { cx.beginPath(); cx.arc(x * k, y * k, 13, 0, 7); cx.lineWidth = 4; cx.strokeStyle = i === C.drag ? '#fff' : '#ff4fd8'; cx.stroke(); });
+  const u = cc.width / (cc.getBoundingClientRect().width || cc.width);
+  C.taps.forEach(([x, y], i) => { cx.beginPath(); cx.arc(x * k, y * k, 9 * u, 0, 7); cx.lineWidth = 2.5 * u; cx.strokeStyle = '#ff4fd8'; cx.stroke(); cx.font = `700 ${15 * u}px -apple-system,system-ui,sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 4 * u; cx.strokeStyle = '#000'; cx.strokeText(i + 1, x * k, y * k - 14 * u); cx.fillStyle = '#fff'; cx.fillText(i + 1, x * k, y * k - 14 * u); });
 }
-const calPos = (e) => { const b = cc.getBoundingClientRect(); return [((e.clientX - b.left) / b.width) * C.shot.width, ((e.clientY - b.top) / b.height) * C.shot.height]; };
+// Visée : l'image zoomée glisse sous une croix fixe. Pas d'appui long, le doigt ne cache rien.
+function drawZoom() {
+  const s = C.shot; const b = $('calWrap').getBoundingClientRect(); const d = Math.min(2, devicePixelRatio || 1); cc.width = Math.round(b.width * d); cc.height = Math.round(b.height * d);
+  const z = C.zoom; z.px = s.width / 9 / Math.min(b.width, b.height); const w = b.width * z.px; const h = b.height * z.px; cx.fillStyle = '#000'; cx.fillRect(0, 0, cc.width, cc.height);
+  const q = cc.width / w; cx.drawImage(s, 0, 0, s.width, s.height, -(z.x - w / 2) * q, -(z.y - h / 2) * q, s.width * q, s.height * q);
+  const X = cc.width / 2; const Y = cc.height / 2; for (const [col, lw] of [['#000', 5], ['#ff4fd8', 2.5]]) { cx.strokeStyle = col; cx.lineWidth = lw * d; cx.beginPath(); for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { cx.moveTo(X + i * 7 * d, Y + j * 7 * d); cx.lineTo(X + i * 46 * d, Y + j * 46 * d); } cx.stroke(); }
+}
+function openZoom(i, x, y) { C.zoom = { i, x, y }; row(3); $('calMsg').textContent = `Repère ${i + 1} sur 4 : bord extérieur du double, ${MARKS[i].name}. Fais glisser l'image pour amener ce croisement au centre de la croix.`; drawCal(); }
+let pan = null; const clampTo = (v, m) => Math.max(0, Math.min(m, v));
 cc.onpointerdown = (e) => {
-  if (!C.shot) return; cc.setPointerCapture(e.pointerId); const p = calPos(e); const near = (30 / cc.getBoundingClientRect().width) * C.shot.width;
-  C.drag = C.taps.findIndex((t) => Math.hypot(t[0] - p[0], t[1] - p[1]) < near); C.grab = C.drag >= 0 ? [C.taps[C.drag][0] - p[0], C.taps[C.drag][1] - p[1]] : [0, 0];
-  if (C.drag < 0) { if (C.taps.length === 4) return; C.taps.push(p); C.drag = C.taps.length - 1; } C.res = null; moveTap(e);
+  if (!C.shot || pan) return; if (C.zoom) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cc.setPointerCapture(e.pointerId); } catch { /* rien */ } return; }
+  const b = cc.getBoundingClientRect(); const k = C.shot.width / b.width; const x = (e.clientX - b.left) * k; const y = (e.clientY - b.top) * k; const near = C.taps.findIndex((t) => Math.hypot(t[0] - x, t[1] - y) < 24 * k);
+  if (near >= 0) openZoom(near, ...C.taps[near]); else if (C.taps.length < 4) openZoom(C.taps.length, x, y);
 };
-function moveTap(e) {
-  const p = calPos(e); C.taps[C.drag] = [p[0] + C.grab[0], p[1] + C.grab[1]]; drawCal(); const L = $('loupe'); const g = L.getContext('2d'); const [x, y] = C.taps[C.drag]; const z = C.shot.width / 26;
-  g.fillStyle = '#000'; g.fillRect(0, 0, 150, 150); g.drawImage(C.shot, x - z / 2, y - z / 2, z, z, 0, 0, 150, 150); g.strokeStyle = '#ff4fd8'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(75, 40); g.lineTo(75, 110); g.moveTo(40, 75); g.lineTo(110, 75); g.stroke();
-  const w = $('calWrap').getBoundingClientRect(); L.hidden = false; let ly = e.clientY - w.top - 190; if (ly < 4) ly = e.clientY - w.top + 50; L.style.left = `${Math.max(4, Math.min(w.width - 160, e.clientX - w.left - 75))}px`; L.style.top = `${ly}px`;
-}
-cc.onpointermove = (e) => { if (C.drag >= 0) moveTap(e); };
-cc.onpointerup = cc.onpointercancel = () => { if (C.drag < 0) return; C.drag = -1; $('loupe').hidden = true; if (C.taps.length === 4) snap(); else askTap(); drawCal(); };
+cc.onpointermove = (e) => { if (!pan || !C.zoom || e.pointerId !== pan.id) return; C.zoom.x = clampTo(C.zoom.x - (e.clientX - pan.x) * C.zoom.px, C.shot.width); C.zoom.y = clampTo(C.zoom.y - (e.clientY - pan.y) * C.zoom.px, C.shot.height); pan.x = e.clientX; pan.y = e.clientY; drawZoom(); };
+cc.onpointerup = cc.onpointercancel = () => { pan = null; };
+function closeZoom() { C.zoom = null; pan = null; row(2); if (C.taps.length === 4) { if (!C.res) snap(); else $('calOk').disabled = false; } else askTap(); drawCal(); }
+$('calSet').onclick = () => { const { i, x, y } = C.zoom; C.taps[i] = [x, y]; C.res = null; closeZoom(); };
+$('calUnzoom').onclick = closeZoom;
+// Safari : pas de sélection, de menu, de défilement ni de zoom de page pendant la visée
+for (const t of ['touchstart', 'touchmove']) $('calWrap').addEventListener(t, (e) => e.preventDefault(), { passive: false });
+for (const t of ['contextmenu', 'selectstart', 'gesturestart', 'dblclick']) document.addEventListener(t, (e) => { if (!$('calib').hidden) e.preventDefault(); });
+window.addEventListener('resize', () => { if (!$('calib').hidden) drawCal(); });
 $('calOk').onclick = () => { ls.set('taps', { w: C.shot.width, h: C.shot.height, taps: C.taps }); G.cal = C.res.cal; G.crop = C.res.crop; G.vw = C.shot.width; C.shot = null; startPlay(); };
 
 // ---------- partie ----------

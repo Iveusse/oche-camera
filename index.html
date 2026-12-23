@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Oche caméra (proto)</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
@@ -28,11 +28,12 @@
 </section>
 
 <section id="calib" class="screen full" hidden>
-  <div id="calWrap"><canvas id="calCanvas"></canvas><canvas id="loupe" width="150" height="150" hidden></canvas></div>
+  <div id="calWrap"><canvas id="calCanvas"></canvas></div>
   <div class="panel">
     <p id="calMsg" aria-live="polite"></p>
     <div class="row" id="calRow1"><button id="calBack">Retour</button><button id="calShot" class="primary">Figer l'image</button></div>
-    <div class="row" id="calRow2" hidden><button id="calRedo">Refaire</button><button id="calOk" class="primary" disabled>C'est aligné</button></div>
+    <div class="row" id="calRow2" hidden><button id="calRedo">Nouvelle photo</button><button id="calOk" class="primary" disabled>C'est aligné</button></div>
+    <div class="row" id="calRow3" hidden><button id="calUnzoom">Annuler</button><button id="calSet" class="primary">Valider ce point</button></div>
   </div>
 </section>
 
@@ -63,6 +64,6 @@
   <div class="row"><button id="fixOut">Hors cible</button><button id="fixDel" class="danger">Pas de fléchette</button></div>
   <button id="fixClose">Fermer</button>
 </dialog>
-<script type="module" src="app.js?v=1"></script>
+<script type="module" src="app.js?v=2"></script>
 </body>
 </html>

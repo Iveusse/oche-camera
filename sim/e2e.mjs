@@ -5,7 +5,13 @@ const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args
 const cx = await b.newContext({ viewport: { width: 402, height: 780 }, deviceScaleFactor: 2, hasTouch: true, permissions: ['camera'] }); const p = await cx.newPage(); p.on('pageerror', (e) => console.log('ERREUR PAGE', e.message)); p.on('console', (m) => m.type() === 'error' && console.log('console:', m.text())); p.on('dialog', (d) => d.accept());
 const shot = (n) => p.screenshot({ path: `/tmp/e2e/${n}.png` });
 await p.goto('http://localhost:8123/'); await shot('1-accueil'); await p.click('#start'); await p.waitForSelector('#calib:not([hidden])'); await p.waitForTimeout(1500); await p.click('#calShot'); const bb = await p.locator('#calCanvas').boundingBox();
-for (const [i, t] of info.taps.entries()) { await p.mouse.move(bb.x + (t[0] / 1920) * bb.width, bb.y + (t[1] / 1080) * bb.height); await p.mouse.down(); if (i === 1) await shot('2-loupe'); await p.mouse.up(); }
+const cdp = await cx.newCDPSession(p); const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }); const W = await p.evaluate(() => document.getElementById('video').videoWidth);
+for (const [i, t] of info.taps.entries()) { // toucher maladroit (15 px à côté), puis glisser
+  const g = await p.locator('#calCanvas').boundingBox(); const s = W / g.width; await touch('touchStart', g.x + t[0] / s + 11, g.y + t[1] / s - 10); await touch('touchEnd'); await p.waitForTimeout(80);
+  const w = await p.locator('#calWrap').boundingBox(); const px = W / 9 / Math.min(w.width, w.height); let X = w.x + w.width / 2; let Y = w.y + w.height / 2; let dx = (11 * s) / px; let dy = (-10 * s) / px;
+  while (Math.hypot(dx, dy) > 0.5) { const f = Math.min(1, 120 / Math.hypot(dx, dy)); await touch('touchStart', X, Y); for (let q = 1; q <= 4; q++) await touch('touchMove', X + (dx * f * q) / 4, Y + (dy * f * q) / 4); await touch('touchEnd'); dx -= dx * f; dy -= dy * f; }
+  if (i === 1) await shot('2-loupe'); await p.click('#calSet'); await p.waitForTimeout(50);
+}
 console.log(await p.textContent('#calMsg')); await shot('3-calibre'); await p.click('#calOk'); let last = ''; const t0 = Date.now(); let done = false; const N = +(process.argv[3] || 60);
 while (Date.now() - t0 < N * 1000) {
   const s = await p.evaluate(() => `${document.getElementById('status').textContent} | ${[...document.querySelectorAll('.slot')].map((e) => e.innerText.replace('\n', ' ')).join(' ; ')} | ${window.__oche.state} ${Math.round(window.__oche.areaE || 0)}`);

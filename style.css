@@ -9,6 +9,8 @@ h1 { margin:18px 0 0; font-size:32px; } h2 { margin:0; font-size:20px; }
 .sub { margin:0; color:var(--mut); } .how { padding-left:22px; margin:4px 0 8px; display:grid; gap:10px; }
 .foot { color:var(--mut); font-size:14px; } .err { color:var(--bad); margin:0; }
 button { font:inherit; font-weight:600; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:12px; min-height:48px; padding:8px 14px; touch-action:manipulation; }
+body { -webkit-text-size-adjust:100%; } .screen.full { position:fixed; inset:0; overflow:hidden; overscroll-behavior:none; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+#calWrap { touch-action:none; } #calMsg { min-height:5.6em; }
 button:disabled { opacity:.45; } button:focus-visible { outline:3px solid var(--acc); outline-offset:2px; }
 .primary { background:var(--acc); color:var(--on); border-color:var(--acc); } .danger { color:var(--bad); }
 header { display:flex; align-items:center; gap:10px; padding:8px 12px; } header span { flex:1; font-weight:600; } header button { min-width:48px; }
@@ -16,7 +18,6 @@ header { display:flex; align-items:center; gap:10px; padding:8px 12px; } header 
 #voice[aria-pressed=false] { color:var(--mut); text-decoration:line-through; }
 #calWrap,#viewWrap { position:relative; flex:1; min-height:0; display:flex; align-items:center; justify-content:center; background:#000; overflow:hidden; }
 #calCanvas,#view { max-width:100%; max-height:100%; touch-action:none; }
-#loupe { position:absolute; border-radius:50%; border:3px solid var(--acc); pointer-events:none; }
 .panel { background:var(--bg); padding:12px 14px calc(12px + env(safe-area-inset-bottom)); display:grid; gap:10px; }
 .panel p { margin:0; } .row { display:flex; gap:10px; align-items:center; } .row>button { flex:1; } .row.small { font-size:14px; color:var(--mut); } .row.small label { flex:1; display:flex; gap:8px; align-items:center; min-height:44px; } .row.small button { flex:none; min-height:44px; font-size:14px; }
 input[type=checkbox] { width:22px; height:22px; accent-color:var(--acc); }
