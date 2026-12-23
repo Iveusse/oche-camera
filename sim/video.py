@@ -14,9 +14,10 @@ def fr(i,hand=False,dx=0):
 F=30; seq=[fr(0)]*(F*9)
 if D:
     for _ in range(4): drift(); seq+=[fr(0)]*(F*3)
-for j in (1,2,3):
+for j in [int(x) for x in os.environ.get('SEQ','1,2,3').split(',') if x]:
     if D: drift()
     seq+=[fr(j)]*(F*4)
-seq+=[fr(3)]*(F*3)+[fr(3,True,dx) for dx in range(-200,200,8)]+[fr(0,True,dx) for dx in range(200,900,20)]+[fr(0)]*(F*6)
+L=int((os.environ.get('SEQ','1,2,3').split(',') or ['0'])[-1] or 0)
+seq+=[fr(L)]*(F*3)+[fr(L,True,dx) for dx in range(-200,200,8)]+[fr(0,True,dx) for dx in range(200,900,20)]+[fr(0)]*(F*6)
 open(o,'wb').write(b''.join(seq))
 json.dump(dict(taps=[[t[0]*s+x,t[1]*s+y] for t in m['taps']],darts=m['darts'],loop=len(seq)/F),open(o+'.json','w'))
