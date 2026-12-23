@@ -1,11 +1,14 @@
 // Enregistrement local (IndexedDB) et fabrication d'un zip sans compression.
-let dbp; const open = () => dbp || (dbp = new Promise((ok, ko) => { const r = indexedDB.open('oche-camera', 1); r.onupgradeneeded = () => { r.result.createObjectStore('frames'); r.result.createObjectStore('turns', { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); }));
+let dbp; const open = () => dbp || (dbp = new Promise((ok, ko) => { const r = indexedDB.open('oche-camera', 2); r.onupgradeneeded = () => { const d = r.result; const has = (n) => d.objectStoreNames.contains(n); if (!has('frames')) d.createObjectStore('frames'); if (!has('turns')) d.createObjectStore('turns', { keyPath: 'id' }); if (!has('odd')) d.createObjectStore('odd', { keyPath: 'id' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); }));
 const run = async (s, mode, f) => { const db = await open(); return new Promise((ok, ko) => { const t = db.transaction(s, mode); const r = f(t.objectStore(s)); t.oncomplete = () => ok(r && r.result); t.onerror = () => ko(t.error); t.onabort = () => ko(t.error); }); };
 export const putFrame = (id, blob) => run('frames', 'readwrite', (s) => s.put(blob, id));
 export const getFrame = (id) => run('frames', 'readonly', (s) => s.get(id));
 export const putTurn = (t) => run('turns', 'readwrite', (s) => s.put(t));
 export const allTurns = () => run('turns', 'readonly', (s) => s.getAll());
-export const wipe = async () => { await run('frames', 'readwrite', (s) => s.clear()); await run('turns', 'readwrite', (s) => s.clear()); };
+// incidents (fausse lecture écartée, cible perdue, caméra figée) : on garde les 40 derniers
+export const allOdd = () => run('odd', 'readonly', (s) => s.getAll());
+export const putOdd = async (o) => { await run('odd', 'readwrite', (s) => s.put(o)); const l = await allOdd(); for (const x of l.slice(0, Math.max(0, l.length - 40))) { await run('odd', 'readwrite', (s) => s.delete(x.id)); if (x.image) await run('frames', 'readwrite', (s) => s.delete(x.image)); } };
+export const wipe = async () => { await run('odd', 'readwrite', (s) => s.clear()); await run('frames', 'readwrite', (s) => s.clear()); await run('turns', 'readwrite', (s) => s.clear()); };
 
 const T = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };

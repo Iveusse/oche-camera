@@ -1,6 +1,6 @@
 // Vision : calibration, comparaison avant/après, recherche de la pointe. JS pur, aucune dépendance.
 // Image = { w, h, data } avec data en RGBA (comme ImageData).
-import { polar, hitTest, wireDistance, neighbours, R } from './board.js?v=4';
+import { polar, hitTest, wireDistance, neighbours, R } from './board.js?v=5';
 
 // ---------- algèbre ----------
 function solve(A, b) {

@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Oche caméra (proto)</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <video id="video" class="off" playsinline muted autoplay></video>
@@ -53,7 +53,8 @@
 <section id="stats" class="screen" hidden>
   <header><button id="statsBack" aria-label="Retour">‹</button><span>Résultats du test</span></header>
   <div id="statsBody"></div>
-  <button id="export" class="primary">Envoyer les images et résultats (zip)</button>
+  <button id="exportBad" class="primary">Envoyer les erreurs</button>
+  <button id="export">Tout envoyer (images et résultats)</button>
   <button id="replay">Rejouer avec le moteur actuel</button>
   <button id="wipe" class="danger">Tout effacer</button>
   <p id="statsMsg" aria-live="polite"></p>
@@ -66,6 +67,6 @@
   <div class="row"><button id="fixOut">Hors cible</button><button id="fixDel" class="danger">Pas de fléchette</button></div>
   <button id="fixClose">Fermer</button>
 </dialog>
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@ Page : https://iveusse.github.io/oche-camera/ (rien à compiler, aucune dépenda
 
 1. Téléphone sur pied, à 50 à 100 cm, **de biais** (30 à 50°), toute la cible visible.
 2. Cible vide : la page reconnaît la cible seule. Appuyer sur Calibrer, vérifier que le 20 est bien placé et que les traits suivent les fils. Sinon « Tourner le 20 », ou les 4 repères à la main.
-3. Lancer. En mode test : corriger ce qui est faux, puis valider. « Résultats du test » donne le taux et exporte un zip.
+3. Lancer. En mode test : corriger ce qui est faux, puis valider. « Résultats du test » donne le taux. « Envoyer les erreurs » exporte un zip léger : volées corrigées et incidents (lecture écartée, cible perdue), avec leurs images.
 
 ## Comment ça marche
 
