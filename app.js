@@ -1,7 +1,7 @@
-import { calibrate, detect, project, unproject, makeCal } from './engine.js?v=5';
-import { MARKS, ORDER, R, polar, hitTest, label, spoken, score, same } from './board.js?v=5';
-import { findBoard } from './finder.js?v=5';
-import * as db from './store.js?v=5';
+import { calibrate, detect, project, unproject, makeCal } from './engine.js?v=6';
+import { MARKS, ORDER, R, polar, hitTest, label, spoken, score, same } from './board.js?v=6';
+import { findBoard } from './finder.js?v=6';
+import * as db from './store.js?v=6';
 
 const $ = (id) => document.getElementById(id); const video = $('video');
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
@@ -129,7 +129,7 @@ $('calOk').onclick = () => { G.cal = C.res.cal; G.shot = C.res.img; G.crop = C.r
 const G = { on: false, darts: [], ghosts: [], ratios: ls.get('ratios', []), log: [] };
 const work = document.createElement('canvas'); const wg = work.getContext('2d', { willReadFrequently: true }); const tiny = document.createElement('canvas'); const tg = tiny.getContext('2d', { willReadFrequently: true });
 const view = $('view'); const vg = view.getContext('2d');
-const wk = new Worker('worker.js?v=5', { type: 'module' }); const wait = new Map(); let wn = 0; let ids = 0;
+const wk = new Worker('worker.js?v=6', { type: 'module' }); const wait = new Map(); let wn = 0; let ids = 0;
 wk.onmessage = ({ data }) => { const p = wait.get(data.n); wait.delete(data.n); if (data.err) p.ko(new Error(data.err)); else p.ok(data.r); }; wk.onerror = (e) => { for (const p of wait.values()) p.ko(new Error(e.message || 'worker')); wait.clear(); };
 const ask = (op, o = {}, tr = []) => new Promise((ok, ko) => { const n = ++wn; wait.set(n, { ok, ko }); wk.postMessage({ n, op, ...o }, tr); });
 const note = (t) => { G.log = [...G.log, { t: Date.now(), m: t }].slice(-60); };

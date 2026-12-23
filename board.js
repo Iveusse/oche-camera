@@ -1,10 +1,11 @@
 // Géométrie de la cible, en millimètres. y vers le bas, 0,0 = centre (même repère qu'Oche).
 export const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
 export const R = { innerBull: 6.35, outerBull: 15.9, trebleIn: 99, trebleOut: 107, doubleIn: 162, doubleOut: 170 };
+const NOMINAL = R; // une cible peut s'en écarter un peu : l'appli mesure ses anneaux (measureRings)
 export const MISS = { seg: 0, mult: 0 };
 const D = Math.PI / 180;
 
-export function hitTest(x, y) {
+export function hitTest(x, y, R = NOMINAL) {
   const r = Math.hypot(x, y);
   if (r > R.doubleOut) return { ...MISS };
   if (r <= R.innerBull) return { seg: 25, mult: 2 };
@@ -29,7 +30,7 @@ export const MARKS = [
 ];
 
 // Distance (mm) au fil le plus proche : sert à dire si une lecture est serrée.
-export function wireDistance(x, y) {
+export function wireDistance(x, y, R = NOMINAL) {
   const r = Math.hypot(x, y);
   let d = Math.min(...Object.values(R).map((v) => Math.abs(r - v)));
   if (r > R.outerBull && r < R.doubleOut) {
@@ -39,10 +40,10 @@ export function wireDistance(x, y) {
   return d;
 }
 // Autres zones plausibles autour du point, de la plus proche à la plus lointaine.
-export function neighbours(x, y, max = 6) {
-  const out = []; const me = hitTest(x, y);
+export function neighbours(x, y, R = NOMINAL, max = 6) {
+  const out = []; const me = hitTest(x, y, R);
   for (let r = 0.75; r <= max; r += 0.75) for (let a = 0; a < 360; a += 15) {
-    const h = hitTest(x + r * Math.cos(a * D), y + r * Math.sin(a * D));
+    const h = hitTest(x + r * Math.cos(a * D), y + r * Math.sin(a * D), R);
     if (!same(h, me) && !out.some((o) => same(o, h))) out.push(h);
   }
   return out;

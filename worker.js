@@ -1,5 +1,5 @@
 // Le calcul tourne ici, à part, pour ne jamais bloquer la caméra ni l'écran.
-import { detect, register, makeBase, makeRoi, makeCal } from './engine.js?v=5';
+import { detect, register, makeBase, makeRoi, makeCal } from './engine.js';
 let base = null; let cal = null; let roi = null; let occ = null; let last = null; const im = new Map();
 const plausible = (r) => r.kind === 'dart' && r.len3 >= 75 && r.len3 <= 260 && r.dev < 1;
 const ops = {

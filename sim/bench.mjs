@@ -1,6 +1,6 @@
 // Mesure la précision sur les images de synthèse. usage: node sim/bench.mjs DOSSIER [-v]
 import fs from 'node:fs';
-globalThis.TAU = process.env.TAU; globalThis.SL = process.env.SL; globalThis.KN = process.env.KN; const { calibrate, detect } = await import('../engine.js');
+globalThis.TAU = process.env.TAU; for (const k of ['SL', 'LM', 'SD', 'T2', 'GU', 'LX']) globalThis[k] = process.env[k]; globalThis.KN = process.env.KN; const { calibrate, detect } = await import('../engine.js');
 import { MARKS, hitTest, same, label } from '../board.js';
 const { register, makeBase, makeRoi } = await import('../engine.js').then((m) => m);
 // STRESS=1 : imite un iPhone : image qui glisse, zoom de mise au point, exposition, couleurs, contraste

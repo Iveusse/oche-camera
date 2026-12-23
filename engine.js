@@ -1,6 +1,6 @@
 // Vision : calibration, comparaison avant/après, recherche de la pointe. JS pur, aucune dépendance.
 // Image = { w, h, data } avec data en RGBA (comme ImageData).
-import { polar, hitTest, wireDistance, neighbours, R } from './board.js?v=5';
+import { polar, hitTest, wireDistance, neighbours, R as NOM } from './board.js';
 
 // ---------- algèbre ----------
 function solve(A, b) {
@@ -32,7 +32,7 @@ export function homography(src, dst) {
 
 // ---------- calibration : H (mm -> pixels) + distorsion radiale k ----------
 // cx, cy, s : centre optique et demi-largeur de l'image complète, dans le repère de l'image analysée.
-export function makeCal(H, k, cam) { return { H, k, cam, Hi: inv3(H), pose: poseOf(H, cam) }; }
+export function makeCal(H, k, cam, rings = NOM) { return { H, k, cam, rings, Hi: inv3(H), pose: poseOf(H, cam) }; }
 export function project(c, x, y) {
   const H = c.H; const w = H[6] * x + H[7] * y + H[8];
   return distort(c, (H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w);
@@ -69,10 +69,10 @@ export function project3(c, x, y, z) {
   return distort(c, c.cam.cx + (f * q[0]) / q[2], c.cam.cy + (f * q[1]) / q[2]);
 }
 
-function samplePoints() {
+function samplePoints(R = NOM) {
   const P = [];
   for (let s = 0; s < 20; s++) {
-    for (const [r, w] of [[170, 1], [162, 1], [107, 1], [99, 1]]) for (const o of [-5, 0, 5]) {
+    for (const [r, w] of [[R.doubleOut, 1], [R.doubleIn, 1], [R.trebleOut, 1], [R.trebleIn, 1]]) for (const o of [-5, 0, 5]) {
       const a = s * 18 + o; const [nx, ny] = polar(1, a); P.push({ p: polar(r, a), n: [nx, ny], win: 3.4, w });
     }
     for (const r of [45, 60, 75, 90, 120, 135, 150]) {
@@ -81,7 +81,6 @@ function samplePoints() {
   }
   return P;
 }
-const SAMPLES = samplePoints();
 function bil(img, x, y, c) {
   const x0 = Math.floor(x); const y0 = Math.floor(y);
   if (x0 < 0 || y0 < 0 || x0 >= img.w - 1 || y0 >= img.h - 1) return -1;
@@ -104,7 +103,7 @@ function edgeOffset(img, u, v, nx, ny, win) {
   return sx / sw;
 }
 // Colle la calibration aux fils. Renvoie { cal, rms (mm), found (0..1) }.
-export function refine(img, cal0) {
+export function refine(img, cal0, SAMPLES = samplePoints(cal0.rings)) {
   let cal = cal0; let rms = 99; let found = 0;
   for (const k of [1, 0.8, 0.55, 0.4, 0.3, 0.3]) {
     const obs = [];
@@ -135,13 +134,23 @@ export function refine(img, cal0) {
       x = x.map((v, j) => v + dx[j] * sc[j]);
       const good = r.map(Math.abs).sort((a, b2) => a - b2).slice(0, Math.floor(r.length * 0.8)); rms = Math.sqrt(good.reduce((a, v) => a + v * v, 0) / good.length);
     }
-    cal = makeCal([...x.slice(0, 8), 1], x[8], cal.cam);
+    cal = makeCal([...x.slice(0, 8), 1], x[8], cal.cam, cal.rings);
   }
   return { cal, rms, found };
 }
 export function calibrate(img, taps, marks, cam) {
   const H = homography(marks, taps); if (!H) return null;
-  return refine(img, makeCal(H, 0, cam));
+  const a = refine(img, makeCal(H, 0, cam)); if (a.rms > 1.5) return a; let best = a;
+  for (let i = 0; i < 3; i++) { const rings = measureRings(img, best.cal); const b = refine(img, { ...best.cal, rings }); if (b.rms > best.rms + 0.02) break; best = b; } return best;
+}
+// Rayons réels des anneaux de cette cible (le double extérieur sert d'échelle : 170 mm)
+export function measureRings(img, cal) {
+  const out = { ...cal.rings };
+  for (const [name, win] of [['doubleIn', 3.2], ['trebleOut', 3.2], ['trebleIn', 3.2], ['outerBull', 3], ['innerBull', 2.4]]) {
+    const v = []; for (let a = 0; a < 360; a += 4) { const near = Math.abs((((a + 9) % 18) + 18) % 18 - 9) > 7.2; if (near && out[name] > 20) continue; const p = polar(cal.rings[name], a); const q = polar(cal.rings[name] + 1, a); const [u, w] = project(cal, ...p); const [u2, w2] = project(cal, ...q); const mm = Math.hypot(u2 - u, w2 - w); const d = edgeOffset(img, u, w, (u2 - u) / mm, (w2 - w) / mm, Math.max(2.5, win * mm)); if (d !== null) v.push(d / mm); }
+    if (v.length < 25) continue; v.sort((x, y) => x - y); const m = v[v.length >> 1]; const spread = v[Math.floor(v.length * 0.75)] - v[Math.floor(v.length * 0.25)]; if (spread < 1.6) out[name] = Math.max(NOM[name] - 2.5, Math.min(NOM[name] + 2.5, cal.rings[name] + m));
+  }
+  return out;
 }
 
 // ---------- comparaison avant / après ----------
@@ -268,12 +277,12 @@ export function detect(ref, cur, cal, opt = {}) {
   let best = null;
   for (const c of cands) { const r = fitDart(dm, cur, occ, M, w, h, comp, c, cal, mm, T, opt.tipRatio || 0); if (r && (!best || r.q > best.q)) best = r; }
   if (!best) return { kind: 'none', ...base };
-  const [x, y] = unproject(cal, ...best.tip); const wd = wireDistance(x, y);
+  const [x, y] = unproject(cal, ...best.tip); const wd = wireDistance(x, y, cal.rings);
   // est-ce que ça ressemble à une fléchette plantée ? longueur réelle et direction
   const o = project(cal, x, y); const L = Math.hypot(best.tail[0] - best.tip[0], best.tail[1] - best.tip[1]); let len3 = 300; let e3 = project3(cal, x, y, 100); const dev = Math.abs(Math.atan2(Math.sin(Math.atan2(e3[1] - o[1], e3[0] - o[0]) - best.th), Math.cos(Math.atan2(e3[1] - o[1], e3[0] - o[0]) - best.th)));
   for (let z = 10; z <= 300; z += 5) { e3 = project3(cal, x, y, z); if (Math.hypot(e3[0] - o[0], e3[1] - o[1]) >= L) { len3 = z; break; } }
-  const near = neighbours(x, y);
-  return { kind: 'dart', ...base, ...best, len3, dev, x, y, hit: hitTest(x, y), wire: wd, sure: Math.min(1, wd / 2.5) * best.conf, near };
+  const near = neighbours(x, y, cal.rings);
+  return { kind: 'dart', ...base, ...best, len3, dev, x, y, hit: hitTest(x, y, cal.rings), wire: wd, sure: Math.min(1, wd / 2.5) * best.conf, near };
 }
 
 // Toutes les nouvelles fléchettes entre deux images : si on lance vite, il peut y en avoir plusieurs d'un coup.
@@ -336,21 +345,23 @@ function fitDart(dm, cur, occ, M, w, h, comp, c, cal, mm, T, tipRatio) {
     ox += ca * A - sa * O; oy += sa * A + ca * O; th += Math.atan(slope);
   }
   const ca = Math.cos(th); const sa = Math.sin(th); prof = profile(E, occ, w, h, ox, oy, ca, sa, mm, T); end = tipEnd(prof, mm); if (!end) return null;
-  const ext = ridgeTip(dm, cur, occ, w, h, ox, oy, ca, sa, end.a, mm); const tailA = end.a + end.len;
+  const tailA = end.a + end.len; const u = (globalThis.LX || 1) * len60 / 60; const tq = [ox + ca * tailA, oy + sa * tailA]; const far = tq[0] < 6 || tq[1] < 6 || tq[0] > w - 6 || tq[1] > h - 6;
+  const ext = ridgeTip(dm, cur, occ, w, h, ox, oy, ca, sa, end.a, mm, far ? 0 : { tailA, min: LMIN * u });
   let tip = [ox + ca * ext.a - sa * ext.o, oy + sa * ext.a + ca * ext.o];
   // axe final : du bout trouvé, avec la pente trouvée
-  const th2 = th + Math.atan(ext.sl); const c2 = Math.cos(th2); const s2 = Math.sin(th2); const total = (tailA - ext.a) / Math.cos(ext.sl);
-  // nez du fût : là où ça devient épais
-  const W = []; for (let q = 0; q < total; q += 1) { let l = 0; let r = 0; const x = tip[0] + c2 * q; const y = tip[1] + s2 * q; for (let o = 0; o <= 5 * mm; o += 0.5) { if (at(M, w, h, x - s2 * o, y + c2 * o)) r = o; if (at(M, w, h, x + s2 * o, y - c2 * o)) l = o; } W.push((l + r) / mm); }
-  const run = Math.round(5 * mm); let nose = null; for (let i = 0; i + run < W.length && nose === null; i++) { let c1 = 0; for (let j = 0; j < run; j++) if (W[i + j] > 4) c1++; if (W[i] > 4 && c1 > 0.75 * run) nose = i; }
+  const th2 = th + Math.atan(ext.sl); const c2 = Math.cos(th2); const s2 = Math.sin(th2); const total0 = (tailA - ext.a) / Math.cos(ext.sl);
+  // une ombre ronde colle souvent au pied de la pointe : on recule jusqu'au vrai trait fin
+  const back = sharpTip(dm, cur, w, h, tip, c2, s2, mm); tip = [tip[0] + c2 * back.a - s2 * back.o, tip[1] + s2 * back.a + c2 * back.o]; const total = total0 - back.a;
+  // nez du fût : fin de la partie fine qui suit le bout
+  const W = []; for (let q = 0; q < Math.min(total, 60 * mm); q += 1) { let l = 0; let r = 0; const x = tip[0] + c2 * q; const y = tip[1] + s2 * q; for (let o = 0; o <= 5 * mm; o += 0.5) { if (at(M, w, h, x - s2 * o, y + c2 * o)) r = o; if (at(M, w, h, x + s2 * o, y - c2 * o)) l = o; } W.push((l + r) / mm); }
+  const run = Math.round(4 * mm); let nose = null; let thin = -1; for (let i = 0; i + run < W.length; i++) { let c1 = 0; for (let j = 0; j < run; j++) if (W[i + j] > 0 && W[i + j] < 3.7) c1++; if (c1 > 0.8 * run) thin = i + run; else if (thin >= 0 && i > thin + 2 * mm) break; if (thin < 0 && i > 7 * mm) break; }
+  if (thin >= 0) nose = thin;
   const tail = [tip[0] + c2 * total, tip[1] + s2 * total]; const cut = tail[0] < 6 || tail[1] < 6 || tail[0] > w - 6 || tail[1] > h - 6;
   let guessed = false; let ratio = null; let conf = Math.max(0.2, Math.min(1, end.fill * 1.1)) * Math.min(1, total / (30 * mm));
-  if (nose !== null && !cut && total - nose > 45 * mm * Math.min(1, len60 / (60 * mm))) {
-    ratio = nose / (total - nose); const known = tipRatio > 0; const want = (known ? tipRatio : TIP_RATIO) * (total - nose); const lack = want - nose;
-    if (lack > (known ? KNOWN : 0.7) * want) { tip = [tip[0] - c2 * lack, tip[1] - s2 * lack]; guessed = true; ratio = null; conf *= 0.35; } // pointe invisible (même teinte que le fond, ou cachée) : on prolonge
-  }
+  if (nose !== null && !cut && back.ok) ratio = nose / total;
+  else if (!cut && GUESS && cutAtDark(dm, w, h, tip, c2, s2, mm)) { const lack = 3.5 * mm; tip = [tip[0] - c2 * lack, tip[1] - s2 * lack]; guessed = true; conf *= 0.5; } // pointe noire qui disparaît pile au passage sur du noir : elle continue dedans
   if (ext.hid) conf *= 0.5;
-  return { tip, tail, q: total * end.fill, conf, hidden: ext.hid, guessed, ratio, th: th2, len: total / mm, blunt: nose !== null ? nose / mm : -1 };
+  return { tip, tail, q: total * end.fill, conf, hidden: ext.hid, guessed, ratio, th: th2, len: total / mm, blunt: nose !== null ? nose / mm : -1, back: back.a / mm, sharp: back.ok };
 }
 function profile(E, occ, w, h, ox, oy, ca, sa, mm, T) {
   const out = []; const half = 9 * mm; const L = 330 * mm;
@@ -365,12 +376,38 @@ function profile(E, occ, w, h, ox, oy, ca, sa, mm, T) {
   }
   return out;
 }
+// Le trait s'arrête-t-il juste là où le fond passe du clair au noir ?
+function cutAtDark(dm, w, h, tip, c, s, mm) {
+  const sum = (a0, a1) => { let v = 0; let n = 0; for (let a = a0; a <= a1; a += 0.5) { const X = Math.round(tip[0] - c * a * mm); const Y = Math.round(tip[1] - s * a * mm); if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const q = (Y * w + X) * 3; v += dm.lo[q] + dm.lo[q + 1] + dm.lo[q + 2] + dm.hi[q] + dm.hi[q + 1] + dm.hi[q + 2]; n++; } return n ? v / n / 2 : 999; };
+  return sum(2, 6) < 130 && sum(-4, -1.5) > 260;
+}
+// Repart du bout grossier et cherche où commence vraiment le trait fin (côtés comparés tout près : 2,4 mm).
+function sharpTip(dm, cur, w, h, tip, c, s, mm) {
+  const { lo, hi, G } = dm; const d = cur.data; const L = Math.round(32 * mm); const v = new Float32Array(L); const lat = new Float32Array(L); const sd = SIDE * mm; const T2 = TAU2; const pre = Math.round(3 * mm);
+  const px = (x, y) => { const X = Math.round(x); const Y = Math.round(y); return X < 1 || Y < 1 || X >= w - 1 || Y >= h - 1 ? -1 : Y * w + X; };
+  const lum = (p) => d[p * 4] + d[p * 4 + 1] + d[p * 4 + 2] + 15; const ref = (p) => { const q = p * 3; return ((lo[q] + lo[q + 1] + lo[q + 2] + hi[q] + hi[q + 1] + hi[q + 2]) / 2) * G[p] + 15; };
+  for (let i = 0; i < L; i++) {
+    const a = i - pre; let bv = 0; let bo = 0;
+    for (let o = -1.2 * mm; o <= 1.2 * mm; o += 0.5) {
+      const p = px(tip[0] + c * a - s * o, tip[1] + s * a + c * o); if (p < 0) continue; let e = 1e9;
+      for (const sg of [-1, 1]) { let u = 0; let r = 0; for (const k of [-0.8, 0, 0.8]) { const q = px(tip[0] + c * a - s * (o + sg * sd + k), tip[1] + s * a + c * (o + sg * sd + k)); if (q >= 0) { u += lum(q); r += ref(q); } } const k = r ? Math.min(1.6, Math.max(0.1, u / r)) : 1; let m = 0; for (let q = 0; q < 3; q++) { const g = G[p] * k; m = Math.max(m, lo[p * 3 + q] * g - d[p * 4 + q], d[p * 4 + q] - hi[p * 3 + q] * g); } if (m < e) e = m; }
+      e -= Math.abs(o) * 0.6; if (e > bv) { bv = e; bo = o; }
+    }
+    v[i] = bv; lat[i] = bo;
+  }
+  const C = new Float32Array(L + 1); for (let i = 0; i < L; i++) C[i + 1] = C[i] + Math.min(v[i], 3 * T2) - T2; const win = Math.round(9 * mm); let best = { q: -1e9, i: pre };
+  for (let i = 0; i < pre + 11 * mm && i + win < L; i++) { const q = C[i + win] - C[i] - 0.5 * (C[i] - C[Math.max(0, i - Math.round(4 * mm))]) - 0.15 * T2 * Math.abs(i - pre); if (q > best.q) best = { q, i }; }
+  const mean = (C[best.i + win] - C[best.i]) / win; if (mean < 0.35 * T2) return { a: 0, o: 0, ok: false };
+  // position fine : là où le contraste atteint la moitié de sa valeur le long de la pointe
+  const pl = [...v.slice(best.i + Math.round(1.5 * mm), best.i + Math.round(9 * mm))].sort((p, q) => p - q); const halfV = Math.min(60, pl[pl.length >> 1]) * HALF; let e = best.i; for (let i = Math.max(1, best.i - Math.round(mm)); i < best.i + 4 * mm; i++) if (v[i] >= halfV) { const f = v[i] > v[i - 1] ? (halfV - v[i - 1]) / (v[i] - v[i - 1]) : 0; e = i - 1 + Math.max(0, Math.min(1, f)); break; } best.i = Math.max(best.i - mm, e);
+  let so = 0; let n = 0; for (let i = Math.round(best.i); i < best.i + 3 * mm; i++) { so += lat[i]; n++; } return { a: best.i - pre, o: so / n, ok: true };
+}
 // Axe et bout de la pointe : fût et pointe sont des traits fins qui tranchent avec leurs DEUX côtés, même à l'ombre.
 // On teste toutes les droites proches de l'axe grossier et toutes les positions du bout.
-const SLACK = +(globalThis.SL || 0.2); const TAU = +(globalThis.TAU || 5); const KNOWN = +(globalThis.KN || 0.45); export const TIP_RATIO = 0.27;
-function ridgeTip(dm, cur, occ, w, h, ox, oy, ca, sa, a0, mm) {
+const LMIN = +(globalThis.LM ?? 105); const SIDE = +(globalThis.SD || 2.4); const HALF = +(globalThis.HF ?? 0.7); const TAU2 = +(globalThis.T2 || 8); const GUESS = +(globalThis.GU ?? 1); const SLACK = +(globalThis.SL || 0.2); const TAU = +(globalThis.TAU || 5); const KNOWN = +(globalThis.KN || 0.45); export const TIP_RATIO = 0.13;
+function ridgeTip(dm, cur, occ, w, h, ox, oy, ca, sa, a0, mm, len = 0) {
   const { lo, hi, G, E } = dm; const d = cur.data; const st = 0.5; const lat = 4.5 * mm; const sd = 4.3 * mm; const av = Math.max(1, Math.round((0.7 * mm) / st));
-  const nj = 2 * Math.round(lat / st) + 1; const pad = Math.round(sd / st) + av; const nw = nj + 2 * pad; const back = 72 * mm; const out = (occ ? 95 : 42) * mm;
+  const nj = 2 * Math.round(lat / st) + 1; const pad = Math.round(sd / st) + av; const nw = nj + 2 * pad; const back = 72 * mm; const out = (occ || len ? 95 : 42) * mm;
   const A0 = a0 - out; const na = Math.floor(back + out) + 1; const V = new Float32Array(na * nj); const U = new Float64Array(nw + 1); const W = new Float64Array(nw + 1); const P = new Int32Array(nw);
   for (let i = 0; i < na; i++) {
     const a = A0 + i; const X = ox + ca * a; const Y = oy + sa * a;
@@ -397,7 +434,7 @@ function ridgeTip(dm, cur, occ, w, h, ox, oy, ca, sa, a0, mm) {
     }
     const pen = Math.abs((j0 - (nj - 1) / 2) * st) * 3 + Math.abs(sl) * 250;
     for (let i = 0; i < na - 6 * mm; i++) {
-      const q = C[Math.min(na, i + inL)] - C[i] - 0.3 * Math.max(0, C[i] - C[Math.max(0, i - gapL)]) - pen;
+      const q = C[Math.min(na, i + inL)] - C[i] - 0.3 * Math.max(0, C[i] - C[Math.max(0, i - gapL)]) - pen - (len ? 0.85 * TAU * Math.max(0, len.min - (len.tailA - (A0 + i))) : 0);
       if (q > best.q) best = { q, i, j0, sl };
     }
   }
