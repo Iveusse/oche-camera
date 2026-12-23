@@ -258,7 +258,7 @@ export function detect(ref, cur, cal, opt = {}) {
   const [c0, c1] = [project(cal, 0, 0), project(cal, 0, 10)]; const c2 = project(cal, 10, 0);
   const mm = (Math.hypot(c1[0] - c0[0], c1[1] - c0[1]) + Math.hypot(c2[0] - c0[0], c2[1] - c0[1])) / 20; // pixels par mm
   const dm = diffMap(ref, cur, mm); const { E } = dm; const occ = opt.occ || null;
-  const M = new Uint8Array(w * h); let n = 0; for (let i = 0; i < M.length; i++) if (E[i] > T && (!opt.roi || opt.roi[i])) { M[i] = 1; n++; }
+  const M = new Uint8Array(w * h); let n = 0; for (let i = 0; i < M.length; i++) if (E[i] > T && (!opt.roi || opt.roi[i]) && !(opt.ban && opt.ban[i])) { M[i] = 1; n++; }
   const comp = components(M, w, h, Math.max(3, Math.round(1.6 * mm)));
   const minA = 45 * mm * mm; const total = comp.list.reduce((a, c) => a + (c.area > minA / 3 ? c.area : 0), 0);
   const base = { mm, area: total / (mm * mm), mask: M };
@@ -274,6 +274,20 @@ export function detect(ref, cur, cal, opt = {}) {
   for (let z = 10; z <= 300; z += 5) { e3 = project3(cal, x, y, z); if (Math.hypot(e3[0] - o[0], e3[1] - o[1]) >= L) { len3 = z; break; } }
   const near = neighbours(x, y);
   return { kind: 'dart', ...base, ...best, len3, dev, x, y, hit: hitTest(x, y), wire: wd, sure: Math.min(1, wd / 2.5) * best.conf, near };
+}
+
+// Toutes les nouvelles fléchettes entre deux images : si on lance vite, il peut y en avoir plusieurs d'un coup.
+export function detectAll(ref, cur, cal, opt = {}, max = 3) {
+  const first = detect(ref, cur, cal, opt); if (first.kind !== 'dart') return { first, more: [] };
+  const { w, h } = ref; const ban = new Uint8Array(w * h); const more = []; let r = first; const all = [first];
+  while (all.length < max) {
+    const { tip, tail, mm } = r; const L = Math.hypot(tail[0] - tip[0], tail[1] - tip[1]) || 1; const cx = (tail[0] - tip[0]) / L; const cy = (tail[1] - tip[1]) / L; let left = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (!first.mask[i] || ban[i]) continue; const dx = x - tip[0]; const dy = y - tip[1]; const a = dx * cx + dy * cy; const o = Math.abs(-dx * cy + dy * cx); if (a > -7 * mm && a < L + 12 * mm && o < (a > L * 0.5 ? 24 : 6) * mm) ban[i] = 1; else left++; }
+    if (left < 260 * mm * mm) break; const q = detect(ref, cur, cal, { ...opt, ban });
+    if (q.kind !== 'dart' || q.guessed || q.hidden || q.conf < 0.5 || q.len3 < 90 || q.len3 > 220 || q.dev > 0.6 || all.some((d) => Math.hypot(d.x - q.x, d.y - q.y) < 4)) break;
+    more.push(q); all.push(q); r = q;
+  }
+  return { first, more };
 }
 
 function fitDart(dm, cur, occ, M, w, h, comp, c, cal, mm, T, tipRatio) {
