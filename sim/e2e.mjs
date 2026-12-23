@@ -13,10 +13,11 @@ if (process.env.MAIN) for (const [i, t] of info.taps.entries()) { // toucher mal
   if (i === 1) await shot('2-loupe'); await p.click('#calSet'); await p.waitForTimeout(50);
 }
 console.log(await p.textContent('#calMsg')); await shot('3-calibre'); await p.click('#calOk'); let last = ''; const t0 = Date.now(); let done = false; const N = +(process.argv[3] || 60);
+if (process.env.GEL) { await p.evaluate(() => { const v = document.getElementById('video'); v.srcObject.getTracks().forEach((t) => t.stop()); }); console.log('caméra coupée exprès'); }
 while (Date.now() - t0 < N * 1000) {
   const s = await p.evaluate(() => `${document.getElementById('status').textContent} | ${[...document.querySelectorAll('.slot')].map((e) => e.innerText.replace('\n', ' ')).join(' ; ')} | ${window.__oche.state} ${Math.round(window.__oche.areaE || 0)}`);
   if (s !== last) { console.log(((Date.now() - t0) / 1000).toFixed(1), s); last = s; } if (/pause/.test(s) && !done) { done = true; await shot('4-volee'); await p.locator('.slot').first().click(); await shot('5-correction'); await p.locator('#fixClose').click(); await p.click('#next'); } await p.waitForTimeout(150);
 }
-console.log('attendu', info.darts.map((d) => label(hitTest(d.x, d.y))).join(' ')); await p.click('#quit'); await p.click('#toStats'); await p.waitForTimeout(500); console.log(await p.innerText('#statsBody')); await p.click('#replay'); await p.waitForTimeout(6000); console.log(await p.textContent('#statsMsg')); await shot('6-resultats');
+console.log('attendu', info.darts.map((d) => label(hitTest(d.x, d.y))).join(' ')); console.log((await p.evaluate(() => window.__oche.log.map((l) => l.m))).join(' > ')); await p.click('#report'); await p.waitForTimeout(2500); await shot('7-souci'); await p.click('#quit'); await p.click('#toStats'); await p.waitForTimeout(500); console.log(await p.innerText('#statsBody')); await p.click('#replay'); await p.waitForTimeout(6000); console.log(await p.textContent('#statsMsg')); await shot('6-resultats');
 const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 15000 }).catch(() => null), p.click('#export')]); if (dl) { await dl.saveAs('/tmp/e2e/test.zip'); console.log('zip ok'); } else console.log('pas de zip', await p.textContent('#statsMsg'));
 await b.close(); srv.close();

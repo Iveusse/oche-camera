@@ -8,10 +8,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Oche caméra (proto)</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
-<video id="video" playsinline muted autoplay></video>
+<video id="video" class="off" playsinline muted autoplay></video>
 
 <section id="home" class="screen">
   <h1>Oche caméra</h1>
@@ -46,6 +46,7 @@
     <div id="total"></div>
     <div class="row"><button id="add">+ Fléchette</button><button id="next" class="primary">Volée suivante</button></div>
     <div class="row small"><label><input type="checkbox" id="test" checked> Mode test (j'enregistre et je vérifie)</label><button id="recal">Recalibrer</button></div>
+    <button id="report" class="link">Un souci ? Envoyer ce que je vois</button>
   </div>
 </section>
 
@@ -65,6 +66,6 @@
   <div class="row"><button id="fixOut">Hors cible</button><button id="fixDel" class="danger">Pas de fléchette</button></div>
   <button id="fixClose">Fermer</button>
 </dialog>
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>

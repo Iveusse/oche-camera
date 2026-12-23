@@ -1,7 +1,7 @@
-import { calibrate, refine, detect, project, makeCal, motion } from './engine.js';
-import { MARKS, ORDER, R, polar, hitTest, label, spoken, score, same } from './board.js';
-import { findBoard } from './finder.js';
-import * as db from './store.js';
+import { calibrate, detect, project, unproject, makeCal } from './engine.js?v=4';
+import { MARKS, ORDER, R, polar, hitTest, label, spoken, score, same } from './board.js?v=4';
+import { findBoard } from './finder.js?v=4';
+import * as db from './store.js?v=4';
 
 const $ = (id) => document.getElementById(id); const video = $('video');
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
@@ -10,12 +10,30 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- caméra ----------
 let stream = null; let lock = null;
+let wantHigh = ls.get('high', true); let reopening = false;
 async function openCamera() {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('nocam');
-  if (stream && stream.active) return;
-  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
-  video.srcObject = stream; await video.play(); for (let i = 0; i < 40 && !video.videoWidth; i++) await sleep(50);
+  if (stream && stream.active && stream.getVideoTracks()[0]?.readyState === 'live') return;
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: wantHigh ? 3840 : 1920 }, height: { ideal: wantHigh ? 2160 : 1080 } } });
+  video.srcObject = stream; await video.play(); for (let i = 0; i < 40 && !video.videoWidth; i++) await sleep(50); beat.t = Date.now();
 }
+// La vidéo est affichée telle quelle sous l'interface : cachée, l'iPhone finit par la geler.
+function place(el, crop) {
+  if (!el || !video.videoWidth) { video.className = 'off'; return; } video.className = ''; const b = el.getBoundingClientRect(); const W = video.videoWidth; const H = video.videoHeight; const c = crop || { x: 0, y: 0, w: W, h: H }; const k = Math.min(b.width / c.w, b.height / c.h); const L = b.left + (b.width - c.w * k) / 2; const T = b.top + (b.height - c.h * k) / 2;
+  Object.assign(video.style, { width: `${W * k}px`, height: `${H * k}px`, left: `${L - c.x * k}px`, top: `${T - c.y * k}px`, clipPath: `inset(${c.y * k}px ${(W - c.x - c.w) * k}px ${(H - c.y - c.h) * k}px ${c.x * k}px)` });
+}
+// Chien de garde : si plus aucune image n'arrive, on relance la caméra tout seul.
+const beat = { t: 0, v: -1, n: 0, frames: 0 };
+const count = () => { beat.frames++; video.requestVideoFrameCallback(count); }; const rvfc = 'requestVideoFrameCallback' in HTMLVideoElement.prototype; if (rvfc) video.requestVideoFrameCallback(count);
+setInterval(async () => {
+  if (!stream || document.hidden || reopening || ($('play').hidden && $('calib').hidden)) { beat.t = Date.now(); return; }
+  const tk = stream.getVideoTracks()[0]; const dead = !tk || tk.readyState !== 'live'; const v = rvfc ? beat.frames : video.currentTime;
+  if (!dead && !tk.muted && !video.paused && v !== beat.v) { beat.v = v; beat.t = Date.now(); return; }
+  const dt = Date.now() - beat.t; if (video.paused) video.play().catch(() => {}); if (!dead && dt < 2500) return;
+  reopening = true; beat.n++; note('caméra figée, relance'); if (!$('play').hidden) say('Caméra figée, je la relance…');
+  try { stream.getTracks().forEach((t) => t.stop()); stream = null; if (beat.n >= 3 && $('play').hidden) { wantHigh = false; ls.set('high', false); } await openCamera(); G.prev = null; G.dirty = true; if (!$('play').hidden) { place($('viewWrap'), G.crop); say('Caméra relancée'); } } catch { say('La caméra ne répond plus : reviens à l\'accueil et rouvre-la'); } beat.t = Date.now(); reopening = false;
+}, 700);
 async function awake() { try { lock = await navigator.wakeLock?.request('screen'); } catch { lock = null; } }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('play').hidden) { awake(); video.play().catch(() => {}); G.prev = null; } });
 
@@ -35,12 +53,12 @@ function seek(src, W, H) { // reconnaissance sur une image réduite ; repères r
   const r = findBoard({ w: fc.width, h: fc.height, data: im.data }, { cx: fc.width / 2, cy: fc.height / 2, s: Math.max(fc.width, fc.height) / 2 }); return r && r.turns.map((t) => ({ q: t.q, marks: t.marks.map(([x, y]) => [x / f, y / f]), cal: t.cal, f }));
 }
 function startCalib() {
-  G.on = false; show('calib'); C.shot = null; C.taps = []; C.res = null; C.turns = null; C.seen = null; C.zoom = null; C.id = (C.id || 0) + 1; const id = C.id; row(1); $('calShot').disabled = true; $('calMsg').textContent = 'Je cherche la cible… Elle doit être vide, entière dans l\'image, et vue de biais.';
+  G.on = false; G.run = (G.run || 0) + 1; show('calib'); C.shot = null; C.taps = []; C.res = null; C.turns = null; C.seen = null; C.zoom = null; C.id = (C.id || 0) + 1; const id = C.id; row(1); $('calShot').disabled = true; $('calMsg').textContent = 'Je cherche la cible… Elle doit être vide, entière dans l\'image, et vue de biais.';
   const loop = () => { if (C.shot || $('calib').hidden || id !== C.id) return; if (video.videoWidth) {
-    const W = video.videoWidth; const H = video.videoHeight; cc.width = Math.min(1280, W); cc.height = Math.round((cc.width * H) / W); cx.drawImage(video, 0, 0, cc.width, cc.height); const k = cc.width / W;
+    const W = video.videoWidth; const H = video.videoHeight; const cw = Math.min(1280, W); const ch = Math.round((cw * H) / W); if (cc.width !== cw || cc.height !== ch) { cc.width = cw; cc.height = ch; } place($('calWrap')); cx.clearRect(0, 0, cc.width, cc.height); const k = cc.width / W;
     if (Date.now() - (C.last || 0) > 350) { C.last = Date.now(); const t = seek(video, W, H); C.miss = t ? 0 : (C.miss || 0) + 1; if (t) C.seen = t; else if (C.miss > 2) C.seen = null; const on = !!C.seen; $('calShot').disabled = !on; const msg = on ? 'Cible trouvée ! Pose le téléphone sur son pied, lâche-le, puis appuie sur Calibrer.' : 'Je cherche la cible… Elle doit être vide, entière dans l\'image, et vue de biais.'; if ($('calMsg').textContent !== msg) $('calMsg').textContent = msg; }
     if (C.seen) { const t = C.seen[0]; overlay(t.cal, ([x, y]) => [(x / t.f) * k, (y / t.f) * k]); }
-  } requestAnimationFrame(loop); }; loop();
+  } setTimeout(loop, 90); }; loop();
 }
 function overlay(cal, map) { wires(cx, cal, map, '#c8f031', 2); const u = cc.width / (cc.getBoundingClientRect().width || cc.width); const [x, y] = map(project(cal, ...polar(197, 0))); cx.font = `800 ${20 * u}px -apple-system,system-ui,sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.lineWidth = 5 * u; cx.strokeStyle = '#000'; cx.strokeText('20', x, y); cx.fillStyle = '#c8f031'; cx.fillText('20', x, y); cx.textBaseline = 'alphabetic'; }
 $('calBack').onclick = () => show('home'); $('recal').onclick = startCalib; $('calRedo').onclick = startCalib;
@@ -52,7 +70,7 @@ $('calShot').onclick = async () => { // on laisse les vibrations du doigt se cal
 const manual = () => { if (!C.shot) { if (!video.videoWidth) return; C.shot = freeze(); } C.taps = []; C.res = null; C.turns = null; $('calOk').disabled = true; row(2); askTap(); drawCal(); };
 $('calHand').onclick = manual; $('calHand2').onclick = manual;
 $('calTurn').onclick = () => { if (!C.turns) return; const ord = [...C.turns].sort((a, b) => a.q - b.q); const i = ord.findIndex((t) => t.marks === C.taps); C.taps = ord[(i + 1) % ord.length].marks; snap(); drawCal(); };
-const row = (n) => { for (const i of [1, 2, 3]) $('calRow' + i).hidden = i !== n; $('calRow4').hidden = n !== 2 || !C.turns; };
+const row = (n) => { $('calWrap').classList.toggle('frozen', n !== 1); for (const i of [1, 2, 3]) $('calRow' + i).hidden = i !== n; $('calRow4').hidden = n !== 2 || !C.turns; };
 const askTap = () => { $('calMsg').textContent = `Repère ${C.taps.length + 1} sur 4 : bord extérieur du double, ${MARKS[C.taps.length].name}. Touche à peu près l'endroit, je zoome.`; };
 // zone utile : la cible, plus la place pour les fléchettes qui dépassent
 function cropFor(taps, W, H) {
@@ -108,83 +126,98 @@ window.addEventListener('resize', () => { if (!$('calib').hidden) drawCal(); });
 $('calOk').onclick = () => { G.cal = C.res.cal; G.crop = C.res.crop; G.vw = C.shot.width; C.shot = null; startPlay(); };
 
 // ---------- partie ----------
-const G = { on: false, darts: [], ratios: ls.get('ratios', []) };
+const G = { on: false, darts: [], ghosts: [], ratios: ls.get('ratios', []), log: [] };
 const work = document.createElement('canvas'); const wg = work.getContext('2d', { willReadFrequently: true }); const tiny = document.createElement('canvas'); const tg = tiny.getContext('2d', { willReadFrequently: true });
 const view = $('view'); const vg = view.getContext('2d');
-async function grab(n = 5) { // moyenne de quelques images : beaucoup moins de bruit
-  const c = G.crop; work.width = c.ow; work.height = c.oh; wg.imageSmoothingQuality = 'high'; const acc = new Uint16Array(c.ow * c.oh * 4);
-  for (let i = 0; i < n; i++) { wg.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, c.ow, c.oh); const d = wg.getImageData(0, 0, c.ow, c.oh).data; for (let j = 0; j < d.length; j++) acc[j] += d[j]; await sleep(36); }
-  const out = new Uint8ClampedArray(acc.length); for (let j = 0; j < out.length; j++) out[j] = acc[j] / n; return { w: c.ow, h: c.oh, data: out, id: null };
+const wk = new Worker('worker.js?v=4', { type: 'module' }); const wait = new Map(); let wn = 0; let ids = 0;
+wk.onmessage = ({ data }) => { const p = wait.get(data.n); wait.delete(data.n); if (data.err) p.ko(new Error(data.err)); else p.ok(data.r); }; wk.onerror = (e) => { for (const p of wait.values()) p.ko(new Error(e.message || 'worker')); wait.clear(); };
+const ask = (op, o = {}, tr = []) => new Promise((ok, ko) => { const n = ++wn; wait.set(n, { ok, ko }); wk.postMessage({ n, op, ...o }, tr); });
+const note = (t) => { G.log = [...G.log, { t: Date.now(), m: t }].slice(-60); };
+async function grab(n = 4) { // moyenne de quelques images : beaucoup moins de bruit
+  const c = G.crop; if (work.width !== c.ow || work.height !== c.oh) { work.width = c.ow; work.height = c.oh; } wg.imageSmoothingQuality = 'high'; if (!G.acc || G.acc.length !== c.ow * c.oh * 4) G.acc = new Uint16Array(c.ow * c.oh * 4); const acc = G.acc.fill(0);
+  for (let i = 0; i < n; i++) { wg.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, c.ow, c.oh); const d = wg.getImageData(0, 0, c.ow, c.oh).data; for (let j = 0; j < d.length; j++) acc[j] += d[j]; await sleep(34); }
+  const out = new Uint8ClampedArray(acc.length); for (let j = 0; j < out.length; j++) out[j] = acc[j] / n; return { w: c.ow, h: c.oh, data: out };
 }
+async function take() { const img = await grab(); const id = ++ids; const r = await ask('load', { id, img }, [img.data.buffer]); return { id, ...r }; }
+const tidy = () => ask('keep', { ids: [G.empty, G.ref, ...[...G.darts, ...G.ghosts].flatMap((d) => [d.before, d.after])] });
 function small() { const c = G.crop; const w = 200; const h = Math.round((w * c.h) / c.w); if (tiny.width !== w || tiny.height !== h) { tiny.width = w; tiny.height = h; } tg.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, w, h); const d = tg.getImageData(0, 0, w, h).data; const o = new Uint8Array(w * h); for (let i = 0; i < o.length; i++) o[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2; return o; }
-const say = (t) => { G.status = t; $('status').textContent = t; };
+// part de l'image qui bouge, sur la cible seulement, sans compter une variation générale de lumière
+function moved(a, b) { const m = G.zone; let s = 0; let k = 0; for (let i = 0; i < a.length; i++) if (m[i]) { s += b[i] - a[i]; k++; } s /= k; let n = 0; for (let i = 0; i < a.length; i++) if (m[i] && Math.abs(b[i] - a[i] - s) > 16) n++; return n / k; }
+const say = (t) => { if (t !== G.status) note(t); G.status = t; $('status').textContent = t; };
 let voiceOn = ls.get('voice', true); const vb = () => $('voice').setAttribute('aria-pressed', voiceOn); vb();
 $('voice').onclick = () => { voiceOn = !voiceOn; ls.set('voice', voiceOn); vb(); };
 function speak(t) { if (!voiceOn) return; try { const u = new SpeechSynthesisUtterance(t); u.lang = 'fr-FR'; u.rate = 1.1; speechSynthesis.speak(u); } catch { /* pas de voix */ } }
 const ratio = () => { const r = G.ratios; return r.length >= 5 ? [...r].sort((a, b) => a - b)[r.length >> 1] : 0; };
+const READY = 'Prêt, à toi de lancer';
 
 async function startPlay() {
-  show('play'); view.width = Math.min(900, G.crop.ow); view.height = Math.round((view.width * G.crop.oh) / G.crop.ow); G.run = (G.run || 0) + 1; const run = G.run; G.on = false; say('Je regarde la cible vide…'); await sleep(400);
-  const e = await grab(); if (run !== G.run) return; G.empty = e; G.ref = e; G.occ = null; G.darts = []; G.prev = null; G.on = true; G.state = 'jeu'; G.big = 0; G.calm = 0; G.dirty = false; say('Prêt, à toi de lancer'); render(); tick(run); draw(run);
+  show('play'); place($('viewWrap'), G.crop); view.width = Math.min(900, G.crop.ow); view.height = Math.round((view.width * G.crop.oh) / G.crop.ow); G.run = (G.run || 0) + 1; const run = G.run; G.on = false; G.darts = []; G.ghosts = []; render(); say('Je regarde la cible vide…'); await sleep(300);
+  const w = 200; const h = Math.round((w * G.crop.h) / G.crop.w); const k = G.crop.ow / w; G.zone = new Uint8Array(w * h); // zone surveillée : la cible
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [X, Y] = unproject(G.cal, x * k, y * k); G.zone[y * w + x] = X * X + Y * Y < 205 * 205 ? 1 : 0; }
+  const img = await grab(6); if (run !== G.run) return; const id = ++ids; await ask('base', { id, img, c: { H: G.cal.H, k: G.cal.k, cam: G.cal.cam } }, [img.data.buffer]); if (run !== G.run) return;
+  G.empty = G.ref = id; G.prev = null; G.on = true; G.state = 'jeu'; G.calm = 0; G.lost = 0; G.dirty = false; say(READY); tick(run); paint();
 }
-$('quit').onclick = () => { G.on = false; G.run++; lock?.release?.().catch(() => {}); stream?.getTracks().forEach((t) => t.stop()); stream = null; show('home'); };
+$('quit').onclick = () => { G.on = false; G.run++; lock?.release?.().catch(() => {}); stream?.getTracks().forEach((t) => t.stop()); stream = null; place(null); show('home'); };
+window.addEventListener('resize', () => { if (!$('play').hidden) place($('viewWrap'), G.crop); });
 
-function draw(run) {
-  if (run !== G.run || $('play').hidden) return; const c = G.crop; const k = view.width / c.ow; vg.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, view.width, view.height); wires(vg, G.cal, ([x, y]) => [x * k, y * k], 'rgba(200,240,49,.35)', 1);
+function paint() { // seulement les traits et les scores : la vidéo est dessous
+  const k = view.width / G.crop.ow; vg.clearRect(0, 0, view.width, view.height); wires(vg, G.cal, ([x, y]) => [x * k, y * k], 'rgba(200,240,49,.3)', 1);
   vg.font = '700 26px -apple-system,system-ui,sans-serif'; vg.textAlign = 'center';
-  for (const d of G.darts) if (d.tip) { const [x, y] = [d.tip[0] * k, d.tip[1] * k]; vg.lineWidth = 3; vg.strokeStyle = '#ff4fd8'; vg.beginPath(); vg.arc(x, y, 9, 0, 7); vg.stroke(); const ty = y > 50 ? y - 16 : y + 36; vg.lineWidth = 6; vg.strokeStyle = '#000'; vg.strokeText(label(d.hit), x, ty); vg.fillStyle = '#fff'; vg.fillText(label(d.hit), x, ty); }
-  setTimeout(() => requestAnimationFrame(() => draw(run)), 60);
+  for (const d of G.darts) if (d.tip && d.hit) { const [x, y] = [d.tip[0] * k, d.tip[1] * k]; vg.lineWidth = 3; vg.strokeStyle = '#ff4fd8'; vg.beginPath(); vg.arc(x, y, 9, 0, 7); vg.stroke(); const ty = y > 50 ? y - 16 : y + 36; vg.lineWidth = 6; vg.strokeStyle = '#000'; vg.strokeText(label(d.hit), x, ty); vg.fillStyle = '#fff'; vg.fillText(label(d.hit), x, ty); }
 }
 async function tick(run) {
+  let busy = 0;
   while (run === G.run) {
-    await sleep(110); if (!G.on || document.hidden || video.readyState < 2) continue;
-    if (video.videoWidth !== G.vw) { say('Le téléphone a tourné : recalibre'); continue; }
+    await sleep(110); if (!G.on || document.hidden || reopening || video.readyState < 2) continue;
+    if (video.videoWidth !== G.vw) { say('L\'image a changé de format : recalibre'); continue; }
     const s = small(); if (!G.prev) { G.prev = s; continue; }
-    const m = motion(G.prev, s); G.prev = s; if (m > 0.0025) { G.calm = 0; G.dirty = true; continue; }
-    if (!G.dirty) { // dérive lente de la lumière : on rafraîchit la référence de temps en temps
-      if (!G.darts.length && G.state === 'jeu' && Date.now() - (G.fresh || 0) > 15000) { G.dirty = true; G.fresh = Date.now(); } if (G.state === 'gros' && Date.now() - G.big > 2500) await recover(run); continue; }
-    if (++G.calm < 4) continue; G.dirty = false; try { await look(run); } catch (e) { console.error(e); say('Petit raté, je continue'); }
+    const m = moved(G.prev, s); G.prev = s; if (m > 0.004) { G.calm = 0; G.dirty = true; if (!busy) busy = Date.now(); if (Date.now() - busy > 6000 && G.state === 'jeu') { say('Ça bouge devant la cible, j\'attends'); } continue; } busy = 0;
+    if (!G.dirty) { if ((G.state === 'jeu' && !G.darts.length && Date.now() - (G.fresh || 0) > 12000) || (G.lost && Date.now() - G.lost > 1500)) G.dirty = true; else continue; }
+    if (++G.calm < 3) continue; G.dirty = false; G.fresh = Date.now(); try { await look(run); } catch (e) { note(`erreur ${e.message}`); say('Petit raté, je continue'); }
   }
 }
 async function look(run) {
-  const t0 = performance.now(); const cur = await grab(); if (run !== G.run) return; if (motion(G.prev, small()) > 0.0025) { G.dirty = true; G.calm = 0; return; }
-  const inHand = G.darts.some((d) => d.tip);
-  if (inHand || G.state === 'attente') { // les fléchettes ont-elles été retirées ?
-    const e = detect(G.empty, cur, G.cal); if (e.area < 160) { cleared(cur); return; }
-    if (G.state === 'attente') return;
-    if (e.area < (G.areaE || 0) - 70) { G.state = 'retrait'; say('Tu retires les fléchettes…'); return; }
-    if (G.state === 'retrait') { if (e.kind === 'big') return; G.state = 'jeu'; } G.nextArea = e.area;
+  const t0 = performance.now(); const cur = await take(); if (run !== G.run) return; if (moved(G.prev, small()) > 0.004) { G.dirty = true; G.calm = 0; return; }
+  if (!cur.ok) { await lostBoard(run, cur); return; }
+  const real = G.darts.some((d) => d.tip);
+  let area = 0; if (real || G.state === 'attente' || G.state === 'pause') { // les fléchettes ont-elles été retirées ?
+    const e = await ask('detect', { a: G.empty, b: cur.id }); area = e.area; if (e.area < 160) { if (G.state === 'pause') { G.empty = G.ref = cur.id; found(); } else cleared(cur.id); return; }
+    if (G.state === 'attente' || G.state === 'pause') { found(); return; }
+    if (e.area < (G.areaE || 0) - 70) { G.state = 'retrait'; found(); say('Tu retires les fléchettes…'); return; }
+    if (G.state === 'retrait') { if (e.kind === 'big') return; G.state = 'jeu'; }
   }
-  if (G.state === 'pause') { if (detect(G.empty, cur, G.cal).area < 160) { G.empty = G.ref = cur; } return; }
-  const r = detect(G.ref, cur, G.cal, { occ: G.occ, tipRatio: ratio() });
-  if (r.kind === 'big') { G.state = 'gros'; G.big = Date.now(); say('Quelque chose cache la cible'); return; }
-  if (G.state === 'gros') G.state = 'jeu';
-  if (r.kind === 'none') { if (r.area < 25) { G.ref = cur; if (!inHand) G.empty = cur; } if (G.darts.length < 3) say('Prêt, à toi de lancer'); return; }
-  if (G.darts.length >= 3) return;
-  const before = G.ref; if (!G.occ) G.occ = new Uint8Array(r.mask.length); for (let i = 0; i < r.mask.length; i++) if (r.mask[i]) G.occ[i] = 1;
-  G.ref = cur; G.areaE = inHand ? G.nextArea : r.area; if (r.ratio && r.sure > 0.35) { G.ratios = [...G.ratios, r.ratio].slice(-40); ls.set('ratios', G.ratios); }
-  G.darts.push({ hit: r.hit, got: r.hit, tip: r.tip, xy: [r.x, r.y], sure: r.sure, guessed: r.guessed, near: r.near.slice(0, 5), before, after: cur, ratio: ratio(), ms: Math.round(performance.now() - t0) }); speak(spoken(r.hit));
+  const opt = { a: G.ref, tipRatio: ratio(), useOcc: true }; let r = await ask('detect', { ...opt, b: cur.id }); if (run !== G.run) return;
+  if (r.kind === 'big') { await lostBoard(run, cur, true); return; } found();
+  if (r.kind === 'none') { G.ref = cur.id; if (!real) G.empty = cur.id; if (r.odd) note(`ignoré, pas une fléchette (${Math.round(r.area)} mm²)`); if (G.darts.length < 3 && G.state === 'jeu') say(G.darts.length ? `Fléchette ${G.darts.length + 1}` : READY); tidy(); return; }
+  if (G.darts.length >= 3) return; let after = cur.id;
+  if (!r.hit.mult || r.guessed || r.len3 > 220 || r.dev > 0.6) { // lecture douteuse : elle doit se confirmer sur une deuxième image
+    await sleep(250); const c2 = await take(); if (run !== G.run) return; const r2 = c2.ok ? await ask('detect', { ...opt, b: c2.id }) : { kind: 'none' }; if (run !== G.run) return;
+    if (r2.kind !== 'dart' || Math.hypot(r2.x - r.x, r2.y - r.y) > 10) { note(`non confirmée : ${label(r.hit)}`); G.dirty = true; G.calm = 0; if ((G.doubt = (G.doubt || 0) + 1) > 3) { G.doubt = 0; if (c2.ok) G.ref = c2.id; } return; } r = r2; after = c2.id;
+  }
+  G.doubt = 0; await ask('commit'); const before = G.ref; G.ref = after; G.areaE = area || r.area; if (r.ratio && r.sure > 0.35) { G.ratios = [...G.ratios, r.ratio].slice(-40); ls.set('ratios', G.ratios); }
+  G.darts.push({ hit: r.hit, got: r.hit, tip: r.tip, xy: [r.x, r.y], sure: r.sure, guessed: r.guessed, near: r.near.slice(0, 5), before, after, ratio: ratio(), ms: Math.round(performance.now() - t0) }); note(`lue ${label(r.hit)} len ${r.len3} dev ${r.dev.toFixed(2)}`); speak(spoken(r.hit)); tidy();
   if (G.darts.length === 3) { say(testing() ? 'Vérifie, puis retire tes fléchettes' : 'Volée finie, retire tes fléchettes'); setTimeout(() => speak(String(total())), 250); } else say(`Fléchette ${G.darts.length + 1}`); render();
 }
-async function recover(run) { // cible masquée longtemps, lumière changée ou téléphone bougé
-  const cur = await grab(); if (run !== G.run) return; G.big = Date.now(); const r = refine(cur, G.cal);
-  if (r.rms > 0.9 || r.found < 0.5) { say('Cible cachée ou téléphone bougé : recalibre si ça dure'); return; }
-  const mv = Math.max(...MARKS.map((m) => { const a = project(G.cal, ...m.at); const b = project(r.cal, ...m.at); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
-  if (G.darts.length) { say(mv > 2 ? 'Le téléphone a bougé : retire les fléchettes, puis Volée suivante' : 'La lumière a changé : retire les fléchettes, puis Volée suivante'); if (mv > 2) G.cal = r.cal; return; }
-  G.cal = r.cal; G.empty = G.ref = cur; G.occ = null; G.state = 'jeu'; say(mv > 2 ? 'Téléphone bougé, je me suis recalé' : 'Prêt, à toi de lancer');
+const found = () => { G.lost = 0; };
+// L'image ne colle plus du tout : quelqu'un devant, ou téléphone vraiment déplacé. On ne crie pas tout de suite, on essaie de se recaler.
+async function lostBoard(run, cur, seenBoard) {
+  if (!G.lost) { G.lost = Date.now(); G.tries = 0; note(`cible perdue (décalage ${Math.round(cur.move)} px, accord ${Math.round(cur.good * 100)} %)`); return; }
+  G.lost = Date.now(); G.tries++;
+  if (seenBoard) { if (!G.darts.length && G.tries >= 2) { G.empty = G.ref = cur.id; ask('clear'); found(); say(READY); note('nouvelle référence'); } else if (G.tries >= 2) say('L\'image a beaucoup changé : si tout est normal, valide la volée'); return; }
+  if (G.darts.length) { say('Je ne reconnais plus la cible : retire les fléchettes, corrige si besoin et valide'); return; }
+  if (G.tries < 2) { say('Je cherche la cible…'); return; }
+  const s = freeze(); const t = seek(s, s.width, s.height); if (run !== G.run) return; if (!t) { say('Je ne vois plus la cible en entier'); return; }
+  C.shot = s; C.turns = t; const old = MARKS.map((m) => project(G.cal, ...m.at)).map(([x, y]) => [x / G.crop.k + G.crop.x, y / G.crop.k + G.crop.y]); const far = (q) => q.marks.reduce((a, p, i) => a + Math.hypot(p[0] - old[i][0], p[1] - old[i][1]), 0); C.taps = [...t].sort((a, b) => far(a) - far(b))[0].marks; const ok = snap(); C.shot = null; C.turns = null; if (!ok || C.res.rms > 0.9) { say('Je ne vois plus bien la cible'); return; }
+  G.cal = C.res.cal; G.crop = C.res.crop; G.vw = s.width; note('téléphone déplacé, recalé'); startPlay();
 }
 const testing = () => $('test').checked; const total = () => G.darts.reduce((a, d) => a + (d.hit ? score(d.hit) : 0), 0);
-function cleared(cur) {
-  if (G.state === 'attente') { fresh(cur); return; }
-  G.cleanRef = cur; if (testing()) { G.state = 'pause'; say('Vérifie la volée, puis valide'); } else fresh(cur);
-}
-function fresh(cur) { G.empty = G.ref = cur; G.occ = null; G.darts = []; G.areaE = 0; G.state = 'jeu'; G.cleanRef = null; say('Prêt, à toi de lancer'); render(); }
+function cleared(id) { found(); if (G.state !== 'attente' && testing() && G.darts.length) { G.empty = G.ref = id; G.state = 'pause'; say('Vérifie la volée, puis valide'); } else fresh(id); }
+function fresh(id) { G.empty = G.ref = id; ask('clear'); G.darts = []; G.ghosts = []; G.areaE = 0; G.state = 'jeu'; found(); say(READY); render(); tidy(); }
 $('next').onclick = async () => {
-  if (!G.on) return; G.on = false; const list = G.darts; const wasClean = G.state === 'pause'; say('Un instant…');
+  if (!G.on) return; G.on = false; const list = [...G.darts, ...G.ghosts]; const clean = G.state === 'pause' || !G.darts.some((d) => d.tip); say('Un instant…');
   try { if (testing() && list.length) await record(list); } catch (e) { console.error(e); alert("Je n'ai pas pu enregistrer cette volée (stockage plein ?). Exporte puis efface les résultats."); }
-  G.darts = []; G.occ = null; render(); const cur = await grab();
-  if (!wasClean && list.some((d) => d.tip) && detect(G.empty, cur, G.cal).area >= 160) { const q = refine(cur, G.cal); if (q.rms > 0.9 || q.found < 0.5) { /* on garde la calibration */ } G.state = 'attente'; say('Retire les fléchettes'); } else fresh(cur);
-  G.prev = null; G.dirty = true; G.calm = 0; G.on = true;
+  G.darts = []; G.ghosts = []; G.areaE = 0; ask('clear'); if (clean) { G.state = 'jeu'; G.ref = G.empty; say(READY); } else { G.state = 'attente'; say('Retire les fléchettes'); }
+  render(); tidy(); G.prev = null; G.dirty = true; G.calm = 0; G.on = true;
 };
 $('test').checked = ls.get('test', true); $('test').onchange = () => { ls.set('test', testing()); render(); };
 
@@ -195,6 +228,7 @@ function render() {
     s.textContent = fixed ? (d.hit ? 'corrigé' : 'annulée') : d.guessed ? 'pointe devinée' : d.sure < 0.35 ? 'à vérifier' : 'sûr'; if (fixed) b.classList.add('fixed'); else if (d.guessed || d.sure < 0.35) b.classList.add('warn');
     b.append(t, s); b.onclick = () => openFix(i); return b;
   }));
+  if (G.crop && !$('play').hidden) paint();
   $('total').textContent = G.darts.length ? `Total ${total()}` : ''; $('next').textContent = testing() && G.darts.length ? 'Valider la volée' : 'Volée suivante'; $('add').disabled = G.darts.length >= 3;
 }
 
@@ -204,7 +238,7 @@ function openFix(i) {
   fixI = i; const d = G.darts[i]; $('fixTitle').textContent = d ? `Fléchette ${i + 1} : ${d.hit ? label(d.hit) : 'annulée'}` : 'Quelle fléchette ai-je ratée ?'; $('fixDel').hidden = !d;
   const opts = d ? [d.got, ...d.near].filter((h, k, a) => h && !same(h, d.hit) && a.findIndex((q) => same(q, h)) === k) : []; $('fixNear').replaceChildren(...opts.map((h) => { const b = document.createElement('button'); b.textContent = label(h); b.onclick = () => setFix(h); return b; })); $('fix').showModal();
 }
-function setFix(h) { if (fixI < G.darts.length) G.darts[fixI].hit = h; else if (h) G.darts.push({ hit: h, got: null, tip: null, sure: 1, near: [], before: G.ref, after: G.ref }); $('fix').close(); render(); }
+function setFix(h) { if (fixI < G.darts.length) { if (h) G.darts[fixI].hit = h; else { const [d] = G.darts.splice(fixI, 1); d.hit = null; G.ghosts.push(d); if (!G.darts.length && G.state === 'jeu') { G.empty = G.ref; ask('clear'); } say(G.darts.length ? `Fléchette ${G.darts.length + 1}` : READY); } } else if (h) G.darts.push({ hit: h, got: null, tip: null, sure: 1, near: [], before: G.ref, after: G.ref }); $('fix').close(); render(); }
 $('add').onclick = () => openFix(G.darts.length); $('fixClose').onclick = () => $('fix').close(); $('fixOut').onclick = () => setFix({ seg: 0, mult: 0 });
 $('fixDel').onclick = () => { const d = G.darts[fixI]; if (d.got) setFix(null); else { G.darts.splice(fixI, 1); $('fix').close(); render(); } };
 (function board() {
@@ -217,7 +251,7 @@ $('fixDel').onclick = () => { const d = G.darts[fixI]; if (d.got) setFix(null); 
 
 // ---------- mode test : enregistrement, résultats, export ----------
 const toBlob = (im) => new Promise((ok, ko) => { const c = document.createElement('canvas'); c.width = im.w; c.height = im.h; c.getContext('2d').putImageData(new ImageData(im.data, im.w, im.h), 0, 0); c.toBlob((b) => (b ? ok(b) : ko(new Error('jpeg'))), 'image/jpeg', 0.92); });
-async function saveIm(im) { if (!im.id) { const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`; await db.putFrame(id, await toBlob(im)); im.id = id; } return im.id; }
+const saved = new Map(); async function saveIm(k) { if (!saved.has(k)) { const { img } = await ask('get', { id: k }); if (!img) throw new Error('image'); const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`; await db.putFrame(id, await toBlob(img)); saved.set(k, id); } return saved.get(k); }
 async function record(list) {
   const darts = []; for (const d of list) darts.push({ before: await saveIm(d.before), after: await saveIm(d.after), got: d.got, truth: d.hit, xy: d.xy || null, sure: d.sure, guessed: !!d.guessed, ratio: d.ratio || 0, ms: d.ms || 0 });
   await db.putTurn({ id: Date.now(), w: G.crop.ow, h: G.crop.oh, cal: { H: G.cal.H, k: G.cal.k, cam: G.cal.cam }, darts }); navigator.storage?.persist?.();
@@ -234,6 +268,15 @@ async function showStats() {
 }
 $('toStats').onclick = showStats; $('statsBack').onclick = () => show('home');
 $('wipe').onclick = async () => { if (confirm('Effacer toutes les images et tous les résultats du test ?')) { await db.wipe(); showStats(); } };
+let snapZip = null;
+$('report').onclick = async () => { // photo de ce que voit le moteur + journal
+  const b = $('report'); const reset = () => { snapZip = null; b.textContent = 'Un souci ? Envoyer ce que je vois'; };
+  try {
+    if (!snapZip) { b.disabled = true; const s = freeze(); const jpg = (c) => new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92)); const files = [{ name: 'camera.jpg', blob: await jpg(s) }]; for (const [n, id] of [['reference', G.ref], ['vide', G.empty]]) { const { img } = await ask('get', { id }); if (img) files.push({ name: `${n}.jpg`, blob: await toBlob(img) }); }
+      files.push({ name: 'journal.json', blob: new Blob([JSON.stringify({ version: 4, date: new Date().toISOString(), ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], reglages: stream?.getVideoTracks()[0]?.getSettings?.(), crop: G.crop, cal: { H: G.cal.H, k: G.cal.k, cam: G.cal.cam }, etat: G.state, darts: G.darts, ghosts: G.ghosts, log: G.log })]) }); snapZip = new File([await db.zip(files)], 'oche-camera-souci.zip', { type: 'application/zip' }); b.disabled = false; }
+    if (navigator.canShare?.({ files: [snapZip] })) { try { await navigator.share({ files: [snapZip] }); } catch (e) { if (e.name === 'NotAllowedError') { b.textContent = 'Prêt : appuie encore pour envoyer'; return; } } } else { const l = document.createElement('a'); l.href = URL.createObjectURL(snapZip); l.download = snapZip.name; l.click(); } reset();
+  } catch { b.disabled = false; reset(); say('Capture impossible, réessaie'); }
+};
 let ready = null;
 $('export').onclick = async () => {
   const msg = $('statsMsg'); const b = $('export');

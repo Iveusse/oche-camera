@@ -1,6 +1,6 @@
 // Vision : calibration, comparaison avant/après, recherche de la pointe. JS pur, aucune dépendance.
 // Image = { w, h, data } avec data en RGBA (comme ImageData).
-import { polar, hitTest, wireDistance, neighbours, R } from './board.js';
+import { polar, hitTest, wireDistance, neighbours, R } from './board.js?v=4';
 
 // ---------- algèbre ----------
 function solve(A, b) {
@@ -258,7 +258,7 @@ export function detect(ref, cur, cal, opt = {}) {
   const [c0, c1] = [project(cal, 0, 0), project(cal, 0, 10)]; const c2 = project(cal, 10, 0);
   const mm = (Math.hypot(c1[0] - c0[0], c1[1] - c0[1]) + Math.hypot(c2[0] - c0[0], c2[1] - c0[1])) / 20; // pixels par mm
   const dm = diffMap(ref, cur, mm); const { E } = dm; const occ = opt.occ || null;
-  const M = new Uint8Array(w * h); let n = 0; for (let i = 0; i < M.length; i++) if (E[i] > T) { M[i] = 1; n++; }
+  const M = new Uint8Array(w * h); let n = 0; for (let i = 0; i < M.length; i++) if (E[i] > T && (!opt.roi || opt.roi[i])) { M[i] = 1; n++; }
   const comp = components(M, w, h, Math.max(3, Math.round(1.6 * mm)));
   const minA = 45 * mm * mm; const total = comp.list.reduce((a, c) => a + (c.area > minA / 3 ? c.area : 0), 0);
   const base = { mm, area: total / (mm * mm), mask: M };
@@ -269,8 +269,11 @@ export function detect(ref, cur, cal, opt = {}) {
   for (const c of cands) { const r = fitDart(dm, cur, occ, M, w, h, comp, c, cal, mm, T, opt.tipRatio || 0); if (r && (!best || r.q > best.q)) best = r; }
   if (!best) return { kind: 'none', ...base };
   const [x, y] = unproject(cal, ...best.tip); const wd = wireDistance(x, y);
+  // est-ce que ça ressemble à une fléchette plantée ? longueur réelle et direction
+  const o = project(cal, x, y); const L = Math.hypot(best.tail[0] - best.tip[0], best.tail[1] - best.tip[1]); let len3 = 300; let e3 = project3(cal, x, y, 100); const dev = Math.abs(Math.atan2(Math.sin(Math.atan2(e3[1] - o[1], e3[0] - o[0]) - best.th), Math.cos(Math.atan2(e3[1] - o[1], e3[0] - o[0]) - best.th)));
+  for (let z = 10; z <= 300; z += 5) { e3 = project3(cal, x, y, z); if (Math.hypot(e3[0] - o[0], e3[1] - o[1]) >= L) { len3 = z; break; } }
   const near = neighbours(x, y);
-  return { kind: 'dart', ...base, ...best, x, y, hit: hitTest(x, y), wire: wd, sure: Math.min(1, wd / 2.5) * best.conf, near };
+  return { kind: 'dart', ...base, ...best, len3, dev, x, y, hit: hitTest(x, y), wire: wd, sure: Math.min(1, wd / 2.5) * best.conf, near };
 }
 
 function fitDart(dm, cur, occ, M, w, h, comp, c, cal, mm, T, tipRatio) {
@@ -406,6 +409,61 @@ function tipEnd(prof, mm) {
     if (run < 1.6 * mm && prof[e].a - prof[k].a > 1.2 * run) s = e; else break;
   }
   const a = prof[s].a - 0.5; return { a, len: prof[best.last].a - a, fill: best.fill };
+}
+
+// ---------- recalage : toute image est ramenée dans le repère de l'image de calibration ----------
+// (stabilisation, mise au point, pied qui glisse, exposition et couleurs automatiques)
+const lum1 = ({ w, h, data }) => { const o = new Float32Array(w * h); for (let i = 0, p = 0; p < o.length; p++, i += 4) o[p] = (data[i] + 2 * data[i + 1] + data[i + 2]) / 4; return { w, h, d: o }; };
+function half({ w, h, d }) { const W = w >> 1; const H = h >> 1; const o = new Float32Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * 2 * w + x * 2; o[y * W + x] = (d[i] + d[i + 1] + d[i + w] + d[i + w + 1]) / 4; } return { w: W, h: H, d: o }; }
+const pyramid = (im) => { const L = [lum1(im)]; for (let i = 0; i < 4; i++) L.push(half(L[i])); return L; };
+export function makeBase(img, cal) {
+  const L = pyramid(img); const pts = L.map((l, lv) => {
+    const f = 2 ** lv; const { w, h, d } = l; const c = []; const st = lv === 0 ? 3 : lv === 1 ? 2 : 1;
+    for (let y = 2; y < h - 2; y += st) for (let x = 2; x < w - 2; x += st) { const i = y * w + x; const gx = (d[i + 1] - d[i - 1]) / 2; const gy = (d[i + w] - d[i - w]) / 2; const g = gx * gx + gy * gy; if (g < 36) continue; const [X, Y] = unproject(cal, (x + 0.5) * f - 0.5, (y + 0.5) * f - 0.5); if (X * X + Y * Y > 205 * 205) continue; c.push([x, y, gx, gy, d[i]]); }
+    const keep = Math.max(1, c.length / 5000); const o = []; for (let i = 0; i < c.length; i += keep) o.push(c[Math.floor(i)]); return o;
+  });
+  return { img, pts };
+}
+export function register(base, cur) {
+  const L = pyramid(cur); const { w, h } = cur; const N = Math.max(w, h) / 2; const cx = w / 2; const cy = h / 2; let p = [0, 0, 0, 0, 0, 0, 0, 0]; let ga = 1; let of = 0; let good = 0;
+  // position dans cur = x + déplacement ; coordonnées réduites u, v
+  const move = (q, u, v) => { const W = 1 + q[6] * u + q[7] * v; return [((1 + q[0]) * u + q[1] * v + q[2]) / W, (q[3] * u + (1 + q[4]) * v + q[5]) / W, W]; };
+  for (let lv = 4; lv >= 0; lv--) {
+    const { w: lw, h: lh, d } = L[lv]; const f = 2 ** lv; const P = base.pts[lv]; const s = N / f; if (P.length < 60) continue; const iters = lv === 0 ? 5 : 12;
+    for (let it = 0; it < iters; it++) {
+      const n = 10; const A = Array.from({ length: n }, () => new Array(n).fill(0)); const B = new Array(n).fill(0); const E = []; const rows = [];
+      for (const [x, y, gx, gy, r] of P) {
+        const u = ((x + 0.5) * f - 0.5 - cx) / N; const v = ((y + 0.5) * f - 0.5 - cy) / N; const [U, V] = move(p, u, v); const X = (U * N + cx + 0.5) / f - 0.5; const Y = (V * N + cy + 0.5) / f - 0.5; const x0 = Math.floor(X); const y0 = Math.floor(Y); if (x0 < 0 || y0 < 0 || x0 >= lw - 1 || y0 >= lh - 1) continue;
+        const fx = X - x0; const fy = Y - y0; const i = y0 * lw + x0; const c = (d[i] * (1 - fx) + d[i + 1] * fx) * (1 - fy) + (d[i + lw] * (1 - fx) + d[i + lw + 1] * fx) * fy; const e = c * ga + of - r; E.push(Math.abs(e)); const a = gx * s; const b = gy * s; const t = a * U + b * V; rows.push([a * u, a * v, a, b * u, b * v, b, -t * u, -t * v, c, 20, e]);
+      }
+      if (rows.length < 50) return { img: cur, ok: false, move: 99, good: 0 }; const med = E.sort((a, b) => a - b)[E.length >> 1]; const cut = Math.max(5, 2.5 * med); good = E.filter((q) => q < 16).length / P.length;
+      for (const R of rows) { const e = R[10]; const wt = Math.abs(e) < cut ? 1 : (cut / Math.abs(e)) ** 2; for (let j = 0; j < n; j++) { B[j] -= wt * R[j] * e; for (let l = j; l < n; l++) A[j][l] += wt * R[j] * R[l]; } }
+      for (let j = 0; j < n; j++) { for (let l = 0; l < j; l++) A[j][l] = A[l][j]; A[j][j] = A[j][j] * 1.0005 + 1e-6; } if (lv >= 3) for (const j of [6, 7]) A[j][j] *= 50;
+      const q = solve(A, B); if (!q) break; p = p.map((v, j) => v + q[j]); ga += q[8]; of += q[9] * 20; if (Math.max(...q.slice(0, 8).map(Math.abs)) * N < 0.01) break;
+    }
+  }
+  let mv = 0; for (const [u, v] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5], [0, 0]]) { const [U, V] = move(p, u, v); mv = Math.max(mv, Math.hypot(U - u, V - v) * N); }
+  if (!(good > 0.45) || !(mv < 80)) return { img: cur, ok: false, move: mv, good };
+  let out = cur.data; const src = cur.data; const bd = base.img.data;
+  if (mv > 0.12) { out = new Uint8ClampedArray(src.length);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [U, V] = move(p, (x - cx) / N, (y - cy) / N); const X = U * N + cx; const Y = V * N + cy; const x0 = Math.floor(X); const y0 = Math.floor(Y); const o = (y * w + x) * 4; out[o + 3] = 255; if (x0 < 0 || y0 < 0 || x0 >= w - 1 || y0 >= h - 1) { out[o] = 0; out[o + 3] = 0; continue; } const fx = X - x0; const fy = Y - y0; const i = (y0 * w + x0) * 4; const j = i + w * 4; const a = (1 - fx) * (1 - fy); const b = fx * (1 - fy); const c = (1 - fx) * fy; const e = fx * fy; out[o] = src[i] * a + src[i + 4] * b + src[j] * c + src[j + 4] * e; out[o + 1] = src[i + 1] * a + src[i + 5] * b + src[j + 1] * c + src[j + 5] * e; out[o + 2] = src[i + 2] * a + src[i + 6] * b + src[j + 2] * c + src[j + 6] * e; }
+  } else out = new Uint8ClampedArray(src);
+  // couleurs : pour chaque canal, courbe "valeur actuelle -> valeur d'origine" (médianes, donc insensible aux fléchettes)
+  for (let c = 0; c < 3; c++) {
+    const K = 16; const H = Array.from({ length: K }, () => new Uint32Array(256)); const n = new Uint32Array(K); const sm = new Float64Array(K);
+    for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) { const i = (y * w + x) * 4; if (!out[i + 3]) continue; const v = out[i + c]; const b = v >> 4; H[b][bd[i + c]]++; n[b]++; sm[b] += v; }
+    const X = [0]; const Y = [0]; for (let b = 0; b < K; b++) { if (n[b] < 150) continue; let a = 0; let m = 0; while (a + H[b][m] < n[b] / 2) a += H[b][m++]; X.push(sm[b] / n[b]); Y.push(Math.max(Y[Y.length - 1], m)); }
+    const l = X.length - 1; X.push(256); Y.push(Math.min(255, l > 0 ? Y[l] * (256 / X[l]) : 255)); const lut = new Uint8ClampedArray(256); let k = 0; for (let v = 0; v < 256; v++) { while (k < X.length - 2 && v > X[k + 1]) k++; const t = (v - X[k]) / Math.max(1e-6, X[k + 1] - X[k]); lut[v] = Y[k] + (Y[k + 1] - Y[k]) * t; }
+    for (let i = c; i < out.length; i += 4) out[i] = lut[out[i]];
+  }
+  for (let i = 0; i < out.length; i += 4) if (!out[i + 3]) { out[i] = bd[i]; out[i + 1] = bd[i + 1]; out[i + 2] = bd[i + 2]; out[i + 3] = 255; }
+  return { img: { w, h, data: out }, ok: true, move: mv, good };
+}
+// Zone où une fléchette plantée peut apparaître : la cible et ce qui dépasse devant. Le reste de la pièce est ignoré.
+export function makeRoi(cal, w, h, r = 205, z = 175) {
+  const P = []; for (let a = 0; a < 360; a += 6) { const [x, y] = polar(r, a); P.push(project(cal, x, y), project3(cal, x, y, z)); }
+  P.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); const hf = (L) => { const H = []; for (const p of L) { while (H.length > 1 && cr(H[H.length - 2], H[H.length - 1], p) <= 0) H.pop(); H.push(p); } H.pop(); return H; }; const H = [...hf(P), ...hf([...P].reverse())];
+  const m = new Uint8Array(w * h); for (let y = 0; y < h; y++) { const xs = []; H.forEach((a, i) => { const b = H[(i + 1) % H.length]; if (a[1] <= y !== b[1] <= y) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0])); }); if (xs.length > 1) for (let x = Math.max(0, Math.ceil(Math.min(...xs))); x <= Math.min(w - 1, Math.max(...xs)); x++) m[y * w + x] = 1; } return m;
 }
 
 // ---------- surveillance du mouvement ----------

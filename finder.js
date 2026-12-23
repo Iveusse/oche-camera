@@ -1,6 +1,6 @@
 // Trouve la cible toute seule : anneaux rouge/vert -> ellipse -> perspective -> rotation (20 en haut).
-import { makeCal, project } from './engine.js';
-import { MARKS, polar } from './board.js';
+import { makeCal, project } from './engine.js?v=4';
+import { MARKS, polar } from './board.js?v=4';
 const inv = (m) => { const [a, b, c, d, e, f, g, h, i] = m; const A = e * i - f * h; const B = f * g - d * i; const C = d * h - e * g; const k = 1 / (a * A + b * B + c * C); return [A * k, (c * h - b * i) * k, (b * f - c * e) * k, B * k, (a * i - c * g) * k, (c * d - a * f) * k, C * k, (b * g - a * h) * k, (a * e - b * d) * k]; };
 const mul = (a, b) => { const o = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]); return o; };
 const tr = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
