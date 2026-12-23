@@ -1,0 +1,15 @@
+// Taux de réussite de la reconnaissance automatique. usage: node sim/find.mjs DOSSIER
+import fs from 'node:fs'; import { findBoard } from '../finder.js'; import { refine, project, calibrate } from '../engine.js'; import { MARKS } from '../board.js';
+const dir = process.argv[2]; const meta = JSON.parse(fs.readFileSync(`${dir}/meta.json`)); let ok = 0; let none = 0; let rot = 0; let bad = 0; let ms = 0; const e0 = [];
+meta.forEach((m, k) => {
+  const src = fs.readFileSync(`${dir}/${m.files[0]}`); const W = Math.round(m.cam.s * 2); // remet la vue entière autour, avec du désordre rouge et vert
+  const land = !m.portrait; const FW = land ? W : Math.round((W * 9) / 16); const FH = land ? Math.round((W * 9) / 16) : W; const f = 700 / Math.max(FW, FH); const w = Math.round(FW * f); const h = Math.round(FH * f); const o = new Uint8ClampedArray(w * h * 4); const ox = FW / 2 - m.cam.cx; const oy = FH / 2 - m.cam.cy; const n = Math.max(1, Math.round(1 / f));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = [0, 0, 0]; const X = Math.round(x / f - ox); const Y = Math.round(y / f - oy); const i = (y * w + x) * 4; if (X >= 0 && Y >= 0 && X < m.w - n && Y < m.h - n) { for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (let c = 0; c < 3; c++) s[c] += src[((Y + a) * m.w + X + b) * 4 + c] / (n * n); } else { const t = (((x >> 5) * 7 + (y >> 5) * 13 + k) % 7); s = t === 0 ? [180, 40, 40] : t === 1 ? [30, 120, 60] : [120, 115, 110]; } o.set([...s, 255], i); }
+  if (process.env.DUR) { const q = (a) => ((Math.sin(k * a) * 43758.5) % 1 + 1) % 1; const sat = 0.45 + 0.5 * q(3.1); const wr = 0.95 + 0.4 * q(5.7); const wb = 0.6 + 0.45 * q(7.3); const ex = 0.45 + 0.6 * q(9.1);
+    for (let i = 0; i < o.length; i += 4) { const l = 0.3 * o[i] + 0.6 * o[i + 1] + 0.1 * o[i + 2]; o[i] = (l + (o[i] - l) * sat) * wr * ex + 6; o[i + 1] = (l + (o[i + 1] - l) * sat) * ex + 6; o[i + 2] = (l + (o[i + 2] - l) * sat) * wb * ex + 6; } }
+  const t = performance.now(); const cam = { cx: w / 2, cy: h / 2, s: Math.max(w, h) / 2 }; const r = findBoard({ w, h, data: o }, cam); ms += performance.now() - t; if (!r) { none++; console.log(k, 'rien'); return; }
+  const im = { w: m.w, h: m.h, data: src }; const taps = r.turns[0].marks.map(([x, y]) => [x / f - ox, y / f - oy]); const err = Math.max(...taps.map((q, i) => Math.hypot(q[0] - m.taps[i][0], q[1] - m.taps[i][1]))); e0.push(err);
+  const c = calibrate(im, taps, MARKS.map((q) => q.at), m.cam); const ref = calibrate(im, m.taps, MARKS.map((q) => q.at), m.cam); const d = Math.max(...MARKS.map((q) => { const a = project(c.cal, ...q.at); const b = project(ref.cal, ...q.at); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
+  if (d < 4) ok++; else if (c.rms < 1) { rot++; console.log(k, 'rotation fausse', d.toFixed(0)); } else { bad++; console.log(k, 'mauvais', d.toFixed(0), 'rms', c.rms.toFixed(1), 'score', r.score.toFixed(2), 'avant', err.toFixed(0)); }
+});
+console.log({ total: meta.length, ok, rien: none, rotation: rot, mauvais: bad, ms: Math.round(ms / meta.length) });

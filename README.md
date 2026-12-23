@@ -7,12 +7,12 @@ Page : https://iveusse.github.io/oche-camera/ (rien à compiler, aucune dépenda
 ## Utilisation
 
 1. Téléphone sur pied, à 50 à 100 cm, **de biais** (30 à 50°), toute la cible visible.
-2. Cible vide : figer l'image, placer les 4 repères, vérifier que les traits suivent les fils.
+2. Cible vide : la page reconnaît la cible seule. Appuyer sur Calibrer, vérifier que le 20 est bien placé et que les traits suivent les fils. Sinon « Tourner le 20 », ou les 4 repères à la main.
 3. Lancer. En mode test : corriger ce qui est faux, puis valider. « Résultats du test » donne le taux et exporte un zip.
 
 ## Comment ça marche
 
-`engine.js` : calibration collée aux fils, comparaison avant/après (recalage, lumière, ombres), recherche de l'axe et du bout de la pointe, conversion en millimètres. `board.js` : géométrie. `app.js` : page. `store.js` : enregistrement local et zip.
+`engine.js` : calibration collée aux fils, comparaison avant/après (recalage, lumière, ombres), recherche de l'axe et du bout de la pointe, conversion en millimètres. `finder.js` : reconnaissance de la cible par ses anneaux rouges et verts (mesure : `node sim/find.mjs DOSSIER`). `board.js` : géométrie. `app.js` : page. `store.js` : enregistrement local et zip.
 
 ## Mesures (images de SYNTHÈSE uniquement, pas une vraie cible)
 

@@ -1,5 +1,6 @@
 import { calibrate, refine, detect, project, makeCal, motion } from './engine.js';
 import { MARKS, ORDER, R, polar, hitTest, label, spoken, score, same } from './board.js';
+import { findBoard } from './finder.js';
 import * as db from './store.js';
 
 const $ = (id) => document.getElementById(id); const video = $('video');
@@ -28,20 +29,30 @@ $('start').onclick = async () => {
 
 // ---------- calibration ----------
 const C = { shot: null, taps: [], res: null, live: 0, zoom: null }; const cc = $('calCanvas'); const cx = cc.getContext('2d');
-function startCalib() {
-  G.on = false; show('calib'); C.shot = null; C.taps = []; C.res = null; C.zoom = null; row(1);
-  $('calMsg').textContent = 'Cadre la cible vide, en entier et de biais, puis fige l\'image.'; cancelAnimationFrame(C.live);
-  const loop = () => { if (C.shot || $('calib').hidden) return; if (video.videoWidth) { cc.width = Math.min(1280, video.videoWidth); cc.height = Math.round((cc.width * video.videoHeight) / video.videoWidth); cx.drawImage(video, 0, 0, cc.width, cc.height); } C.live = requestAnimationFrame(loop); }; loop();
+const fc = document.createElement('canvas'); const fg = fc.getContext('2d', { willReadFrequently: true });
+function seek(src, W, H) { // reconnaissance sur une image réduite ; repères rendus en pixels de la vidéo
+  const f = Math.min(1, 700 / Math.max(W, H)); fc.width = Math.round(W * f); fc.height = Math.round(H * f); fg.imageSmoothingQuality = 'high'; fg.drawImage(src, 0, 0, fc.width, fc.height); const im = fg.getImageData(0, 0, fc.width, fc.height);
+  const r = findBoard({ w: fc.width, h: fc.height, data: im.data }, { cx: fc.width / 2, cy: fc.height / 2, s: Math.max(fc.width, fc.height) / 2 }); return r && r.turns.map((t) => ({ q: t.q, marks: t.marks.map(([x, y]) => [x / f, y / f]), cal: t.cal, f }));
 }
+function startCalib() {
+  G.on = false; show('calib'); C.shot = null; C.taps = []; C.res = null; C.turns = null; C.seen = null; C.zoom = null; C.id = (C.id || 0) + 1; const id = C.id; row(1); $('calShot').disabled = true; $('calMsg').textContent = 'Je cherche la cible… Elle doit être vide, entière dans l\'image, et vue de biais.';
+  const loop = () => { if (C.shot || $('calib').hidden || id !== C.id) return; if (video.videoWidth) {
+    const W = video.videoWidth; const H = video.videoHeight; cc.width = Math.min(1280, W); cc.height = Math.round((cc.width * H) / W); cx.drawImage(video, 0, 0, cc.width, cc.height); const k = cc.width / W;
+    if (Date.now() - (C.last || 0) > 350) { C.last = Date.now(); const t = seek(video, W, H); C.miss = t ? 0 : (C.miss || 0) + 1; if (t) C.seen = t; else if (C.miss > 2) C.seen = null; const on = !!C.seen; $('calShot').disabled = !on; const msg = on ? 'Cible trouvée ! Pose le téléphone sur son pied, lâche-le, puis appuie sur Calibrer.' : 'Je cherche la cible… Elle doit être vide, entière dans l\'image, et vue de biais.'; if ($('calMsg').textContent !== msg) $('calMsg').textContent = msg; }
+    if (C.seen) { const t = C.seen[0]; overlay(t.cal, ([x, y]) => [(x / t.f) * k, (y / t.f) * k]); }
+  } requestAnimationFrame(loop); }; loop();
+}
+function overlay(cal, map) { wires(cx, cal, map, '#c8f031', 2); const u = cc.width / (cc.getBoundingClientRect().width || cc.width); const [x, y] = map(project(cal, ...polar(197, 0))); cx.font = `800 ${20 * u}px -apple-system,system-ui,sans-serif`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.lineWidth = 5 * u; cx.strokeStyle = '#000'; cx.strokeText('20', x, y); cx.fillStyle = '#c8f031'; cx.fillText('20', x, y); cx.textBaseline = 'alphabetic'; }
 $('calBack').onclick = () => show('home'); $('recal').onclick = startCalib; $('calRedo').onclick = startCalib;
-$('calShot').onclick = () => {
-  const s = document.createElement('canvas'); s.width = video.videoWidth; s.height = video.videoHeight; s.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0); C.shot = s;
-  row(2); $('calOk').disabled = true;
-  const old = ls.get('taps', null); // même installation que la dernière fois ? on tente directement
-  if (old && old.w === s.width && old.h === s.height) { C.taps = old.taps; if (snap() && C.res.rms < 0.7) { drawCal(); return; } C.taps = []; C.res = null; }
-  askTap(); drawCal();
+const freeze = () => { const s = document.createElement('canvas'); s.width = video.videoWidth; s.height = video.videoHeight; s.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0); return s; };
+$('calShot').onclick = async () => { // on laisse les vibrations du doigt se calmer avant de prendre l'image
+  $('calShot').disabled = true; const id = C.id; await sleep(900); if (id !== C.id || $('calib').hidden) return; const s = freeze(); const t = seek(s, s.width, s.height); if (!t) { $('calMsg').textContent = "J'ai perdu la cible, je recommence."; return; }
+  C.shot = s; C.turns = t; C.taps = t[0].marks; row(2); snap(); drawCal();
 };
-const row = (n) => { for (const i of [1, 2, 3]) $('calRow' + i).hidden = i !== n; };
+const manual = () => { if (!C.shot) { if (!video.videoWidth) return; C.shot = freeze(); } C.taps = []; C.res = null; C.turns = null; $('calOk').disabled = true; row(2); askTap(); drawCal(); };
+$('calHand').onclick = manual; $('calHand2').onclick = manual;
+$('calTurn').onclick = () => { if (!C.turns) return; const ord = [...C.turns].sort((a, b) => a.q - b.q); const i = ord.findIndex((t) => t.marks === C.taps); C.taps = ord[(i + 1) % ord.length].marks; snap(); drawCal(); };
+const row = (n) => { for (const i of [1, 2, 3]) $('calRow' + i).hidden = i !== n; $('calRow4').hidden = n !== 2 || !C.turns; };
 const askTap = () => { $('calMsg').textContent = `Repère ${C.taps.length + 1} sur 4 : bord extérieur du double, ${MARKS[C.taps.length].name}. Touche à peu près l'endroit, je zoome.`; };
 // zone utile : la cible, plus la place pour les fléchettes qui dépassent
 function cropFor(taps, W, H) {
@@ -54,11 +65,11 @@ function snap() {
   const im = q.getImageData(0, 0, c.ow, c.oh); const cam = { cx: (s.width / 2 - c.x) * c.k, cy: (s.height / 2 - c.y) * c.k, s: (Math.max(s.width, s.height) / 2) * c.k };
   const r = calibrate({ w: c.ow, h: c.oh, data: im.data }, C.taps.map(([x, y]) => [(x - c.x) * c.k, (y - c.y) * c.k]), MARKS.map((m) => m.at), cam);
   C.res = r && r.rms < 1.6 ? { ...r, crop: c } : null; $('calOk').disabled = !C.res;
-  if (!C.res) { $('calMsg').textContent = "Je n'arrive pas à suivre les fils. Touche un repère pour le corriger (vérifie les numéros autour), ou refais la photo avec plus de lumière."; return false; }
+  if (!C.res) { $('calMsg').textContent = `Je n'arrive pas à suivre les fils. ${C.turns ? 'Essaie avec plus de lumière, ou à la main.' : 'Touche un repère pour le corriger, ou refais la photo avec plus de lumière.'}`; return false; }
   const N = r.cal.pose.N; const t = r.cal.pose.t; const ang = (Math.acos(Math.min(1, Math.abs((N[0] * t[0] + N[1] * t[1] + N[2] * t[2]) / (Math.hypot(...t) * Math.hypot(...N))))) * 180) / Math.PI; C.res.angle = ang;
   const [a, b] = [project(r.cal, -170, 0), project(r.cal, 170, 0)]; const px = Math.hypot(a[0] - b[0], a[1] - b[1]) / c.k; const tips = [];
   if (ang < 22) tips.push('tu es trop de face, décale-toi'); if (ang > 58) tips.push('angle trop rasant'); if (px < 520) tips.push('rapproche le téléphone');
-  $('calMsg').textContent = `Les traits suivent les fils ? Précision ${r.rms.toFixed(1).replace('.', ',')} mm, angle ${Math.round(ang)}°${tips.length ? `. Conseil : ${tips.join(', ')}.` : ', parfait.'} Touche un repère pour le corriger.`; return true;
+  $('calMsg').textContent = `Le 20 est au bon endroit et les traits suivent les fils ? Précision ${r.rms.toFixed(1).replace('.', ',')} mm, angle ${Math.round(ang)}°${tips.length ? `. Conseil : ${tips.join(', ')}.` : ', parfait.'}`; return true;
 }
 function wires(g, cal, map, color, lw) {
   g.strokeStyle = color; g.lineWidth = lw; const line = (pts) => { g.beginPath(); pts.forEach((p, i) => { const [x, y] = map(project(cal, ...p)); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); g.stroke(); };
@@ -67,9 +78,9 @@ function wires(g, cal, map, color, lw) {
 function drawCal() {
   const s = C.shot; if (!s) return; if (C.zoom) { drawZoom(); return; }
   cc.width = Math.min(1600, s.width); cc.height = Math.round((cc.width * s.height) / s.width); const k = cc.width / s.width; cx.drawImage(s, 0, 0, cc.width, cc.height);
-  if (C.res) { const c = C.res.crop; wires(cx, C.res.cal, ([x, y]) => [(x / c.k + c.x) * k, (y / c.k + c.y) * k], '#c8f031', 2); }
+  if (C.res) { const c = C.res.crop; overlay(C.res.cal, ([x, y]) => [(x / c.k + c.x) * k, (y / c.k + c.y) * k]); }
   const u = cc.width / (cc.getBoundingClientRect().width || cc.width);
-  C.taps.forEach(([x, y], i) => { cx.beginPath(); cx.arc(x * k, y * k, 9 * u, 0, 7); cx.lineWidth = 2.5 * u; cx.strokeStyle = '#ff4fd8'; cx.stroke(); cx.font = `700 ${15 * u}px -apple-system,system-ui,sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 4 * u; cx.strokeStyle = '#000'; cx.strokeText(i + 1, x * k, y * k - 14 * u); cx.fillStyle = '#fff'; cx.fillText(i + 1, x * k, y * k - 14 * u); });
+  if (!C.turns) C.taps.forEach(([x, y], i) => { cx.beginPath(); cx.arc(x * k, y * k, 9 * u, 0, 7); cx.lineWidth = 2.5 * u; cx.strokeStyle = '#ff4fd8'; cx.stroke(); cx.font = `700 ${15 * u}px -apple-system,system-ui,sans-serif`; cx.textAlign = 'center'; cx.lineWidth = 4 * u; cx.strokeStyle = '#000'; cx.strokeText(i + 1, x * k, y * k - 14 * u); cx.fillStyle = '#fff'; cx.fillText(i + 1, x * k, y * k - 14 * u); });
 }
 // Visée : l'image zoomée glisse sous une croix fixe. Pas d'appui long, le doigt ne cache rien.
 function drawZoom() {
@@ -81,7 +92,7 @@ function drawZoom() {
 function openZoom(i, x, y) { C.zoom = { i, x, y }; row(3); $('calMsg').textContent = `Repère ${i + 1} sur 4 : bord extérieur du double, ${MARKS[i].name}. Fais glisser l'image pour amener ce croisement au centre de la croix.`; drawCal(); }
 let pan = null; const clampTo = (v, m) => Math.max(0, Math.min(m, v));
 cc.onpointerdown = (e) => {
-  if (!C.shot || pan) return; if (C.zoom) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cc.setPointerCapture(e.pointerId); } catch { /* rien */ } return; }
+  if (!C.shot || pan || C.turns) return; if (C.zoom) { pan = { id: e.pointerId, x: e.clientX, y: e.clientY }; try { cc.setPointerCapture(e.pointerId); } catch { /* rien */ } return; }
   const b = cc.getBoundingClientRect(); const k = C.shot.width / b.width; const x = (e.clientX - b.left) * k; const y = (e.clientY - b.top) * k; const near = C.taps.findIndex((t) => Math.hypot(t[0] - x, t[1] - y) < 24 * k);
   if (near >= 0) openZoom(near, ...C.taps[near]); else if (C.taps.length < 4) openZoom(C.taps.length, x, y);
 };
@@ -94,7 +105,7 @@ $('calUnzoom').onclick = closeZoom;
 for (const t of ['touchstart', 'touchmove']) $('calWrap').addEventListener(t, (e) => e.preventDefault(), { passive: false });
 for (const t of ['contextmenu', 'selectstart', 'gesturestart', 'dblclick']) document.addEventListener(t, (e) => { if (!$('calib').hidden) e.preventDefault(); });
 window.addEventListener('resize', () => { if (!$('calib').hidden) drawCal(); });
-$('calOk').onclick = () => { ls.set('taps', { w: C.shot.width, h: C.shot.height, taps: C.taps }); G.cal = C.res.cal; G.crop = C.res.crop; G.vw = C.shot.width; C.shot = null; startPlay(); };
+$('calOk').onclick = () => { G.cal = C.res.cal; G.crop = C.res.crop; G.vw = C.shot.width; C.shot = null; startPlay(); };
 
 // ---------- partie ----------
 const G = { on: false, darts: [], ratios: ls.get('ratios', []) };
